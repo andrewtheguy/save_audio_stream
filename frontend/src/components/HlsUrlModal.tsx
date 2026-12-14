@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import type { SessionInfo } from "./SessionCard";
 
 interface HlsUrlModalProps {
@@ -162,7 +163,10 @@ export function HlsUrlModal({
 
   const titleText = formatDateWithTimeRange(sessionStartMs, sessionEndMs);
 
-  return (
+  // Portal to <body> so the fixed-position backdrop is never re-anchored by an
+  // ancestor's transform (e.g. .session-card:hover translateY), which made the
+  // modal jump as the hover state flickered.
+  return createPortal(
     <div className="modal-backdrop">
       <div className="modal-content">
         <div className="modal-header">
@@ -234,6 +238,7 @@ export function HlsUrlModal({
           </button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
