@@ -26,7 +26,7 @@ jobs:
       tag: ${{ steps.version.outputs.tag }}
       is_prerelease: ${{ steps.version.outputs.is_prerelease }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Determine and validate version
         id: version
@@ -44,9 +44,11 @@ jobs:
           [ "$GITHUB_REF_NAME" = "main" ] || IS_PRERELEASE="true"
           # The bare version (no leading v) is the tarball filename component
           # and the Dockerfile's VERSION build-arg.
-          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
-          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
-          echo "is_prerelease=${IS_PRERELEASE}" >> "$GITHUB_OUTPUT"
+          {
+            echo "version=${VERSION}"
+            echo "tag=${TAG}"
+            echo "is_prerelease=${IS_PRERELEASE}"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Abort if tag already exists
         run: |
@@ -87,7 +89,7 @@ jobs:
     needs: prepare
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - uses: oven-sh/setup-bun@v2
 
@@ -95,7 +97,7 @@ jobs:
         run: cd frontend && bun install --frozen-lockfile && bun run build
 
       - name: Upload frontend bundle
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: frontend-dist
           path: frontend/dist
@@ -127,10 +129,10 @@ jobs:
             target-note: macos-arm64
     runs-on: ${{ matrix.runner }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Download prebuilt frontend
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: frontend-dist
           path: frontend/dist
@@ -158,7 +160,7 @@ jobs:
         run: bash packaging/build-tarball.sh
 
       - name: Upload artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: save_audio_stream-${{ matrix.target-note }}
           path: dist/*.tar.gz
@@ -176,10 +178,10 @@ jobs:
     env:
       SAVE_AUDIO_STREAM_PREBUILT_FRONTEND: frontend/dist
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Download prebuilt frontend
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: frontend-dist
           path: frontend/dist
@@ -213,7 +215,7 @@ jobs:
             packaging\windows\save_audio_stream.iss
 
       - name: Upload artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: save_audio_stream-windows-x86_64
           path: dist/*-setup.exe
@@ -224,7 +226,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Download all artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           path: artifacts
           merge-multiple: true
@@ -278,10 +280,10 @@ jobs:
     env:
       IMAGE_TAG: ${{ needs.prepare.outputs.tag }}-${{ matrix.arch }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Download the release tarball (${{ matrix.target-note }})
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           name: save_audio_stream-${{ matrix.target-note }}
           path: tmp/tarball
@@ -305,7 +307,7 @@ jobs:
           tar -xzf "${tarballs[0]}" -C tmp/docker-context --strip-components=1
           ls -la tmp/docker-context tmp/docker-context/bin
 
-      - uses: docker/login-action@v3
+      - uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -343,7 +345,7 @@ jobs:
     needs: [prepare, docker]
     runs-on: ubuntu-latest
     steps:
-      - uses: docker/login-action@v3
+      - uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
