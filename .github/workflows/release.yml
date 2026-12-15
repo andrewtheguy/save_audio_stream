@@ -2,6 +2,14 @@ name: Release
 
 on:
   workflow_dispatch:
+    inputs:
+      mac_runner:
+        description: "Runner for the macOS build: the self-hosted macvm runner, or GitHub's macos-latest when it is down or for a run from a branch other than main"
+        type: choice
+        options:
+          - macvm
+          - macos-latest
+        default: macvm
 
 permissions:
   contents: write
@@ -109,14 +117,13 @@ jobs:
             target-note: linux-x86_64
           - runner: ubuntu-24.04-arm
             target-note: linux-arm64
-          # Pinned for the same reason, with a different floor: the macOS SDK on
-          # the runner sets the minimum OS version the binary will launch on, so
-          # macos-latest silently raising it is a user-visible regression. 14 is
-          # the oldest arm64 image GitHub still offers.
+          # The organization's macvm runner group takes only this file as it is
+          # on main: a prerelease from another branch picks macos-latest. The
+          # oldest macOS the binary launches on is pinned by
+          # MACOSX_DEPLOYMENT_TARGET below, not by whichever Mac runs the job.
           #
-          # arm64 only. The x86_64 image (macos-13) is on its way out. Intel
-          # users build from source.
-          - runner: macos-14
+          # arm64 only. Intel users build from source.
+          - runner: ${{ inputs.mac_runner }}
             target-note: macos-arm64
     runs-on: ${{ matrix.runner }}
     steps:
@@ -130,6 +137,20 @@ jobs:
 
       - name: Rust cache
         uses: Swatinem/rust-cache@v2
+        if: runner.environment == 'github-hosted'
+
+      - name: Restore the cargo target dir (self-hosted runner, restic)
+        # GitHub's cache is unreliable on a self-hosted runner, and GitHub's
+        # runners cannot reach the LAN restic repository: devtools'
+        # claude/github-runners.md, "Build cache".
+        if: runner.environment == 'self-hosted'
+        run: gha-cargo-cache restore release-${{ matrix.target-note }}
+
+      # The self-hosted Macs run different macOS and Xcode versions, and
+      # GitHub's macos-latest moves; pin the floor so none of them raises it.
+      - name: Pin the minimum macOS version
+        if: runner.os == 'macOS'
+        run: echo "MACOSX_DEPLOYMENT_TARGET=14.0" >> "$GITHUB_ENV"
 
       # SAVE_AUDIO_STREAM_PREBUILT_FRONTEND (job env) makes build.rs embed the
       # downloaded bundle verbatim instead of running bun.
@@ -142,6 +163,10 @@ jobs:
           name: save_audio_stream-${{ matrix.target-note }}
           path: dist/*.tar.gz
           if-no-files-found: error
+
+      - name: Save the cargo target dir (self-hosted runner, restic)
+        if: success() && runner.environment == 'self-hosted'
+        run: gha-cargo-cache save release-${{ matrix.target-note }}
 
   # Windows ships an installer, not a bare .exe, and it is an asset on the same
   # release as everything else rather than a separate -windows tag.
