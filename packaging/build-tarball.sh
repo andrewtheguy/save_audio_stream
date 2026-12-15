@@ -48,7 +48,7 @@ echo ">> building release binary"
 # No codec is compiled here: Cargo.toml takes libopus from opus-prebuilt, which
 # pulls a prebuilt static archive rather than compiling vendored sources. Default
 # features only, so no artifact has the `aac` feature's encoder. A C compiler is
-# still needed for the other vendored C (SQLite, libssh2, zlib); every CI runner
+# still needed for the other vendored C (SQLite, and AWS-LC for rustls); every CI runner
 # has one.
 cargo build --release
 

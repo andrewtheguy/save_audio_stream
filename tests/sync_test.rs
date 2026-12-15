@@ -304,15 +304,14 @@ async fn get_metadata_handler(
             .ok()
             .flatten();
 
-    if let Some(is_recipient) = &is_recipient {
-        if is_recipient == "true" {
+    if let Some(is_recipient) = &is_recipient
+        && is_recipient == "true" {
             return (
                 StatusCode::FORBIDDEN,
                 Json(serde_json::json!({"error": "Cannot sync from a recipient database"})),
             )
                 .into_response();
         }
-    }
 
     // Fetch metadata
     let unique_id: String =

@@ -20,7 +20,6 @@ pub mod schema;
 pub mod segment_wire;
 pub mod serve;
 pub mod serve_record;
-pub mod sftp;
 pub mod streaming;
 pub mod sync;
 pub mod web;

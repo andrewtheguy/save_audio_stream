@@ -96,7 +96,7 @@ fn encode_opus_split(
 
     // Collect all frames first
     let num_complete_frames = samples.len() / frame_size;
-    let has_remainder = samples.len() % frame_size > 0;
+    let has_remainder = !samples.len().is_multiple_of(frame_size);
     let total_frames = if has_remainder {
         num_complete_frames + 1
     } else {
@@ -198,7 +198,7 @@ fn decode_opus_files(files: &[String]) -> Result<Vec<i16>, Box<dyn std::error::E
 /// Calculate the total sample count considering frame sizes
 fn expected_sample_count(input_samples: usize, frame_size: usize) -> usize {
     let complete_frames = input_samples / frame_size;
-    let has_remainder = input_samples % frame_size > 0;
+    let has_remainder = !input_samples.is_multiple_of(frame_size);
 
     if has_remainder {
         (complete_frames + 1) * frame_size

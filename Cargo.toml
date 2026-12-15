@@ -11,7 +11,7 @@ edition = "2024"
 aac = ["dep:fdk-aac"]
 
 [dependencies]
-reqwest = { version = "0.11", features = ["blocking", "json"] }
+reqwest = { version = "0.13", features = ["blocking", "json"] }
 symphonia = { version = "0.5", features = ["mp3", "aac"] }
 chrono = "0.4"
 httpdate = "1.0"
@@ -41,7 +41,6 @@ env_logger = "0.11"
 rand = "0.8"
 serde_json = "1"
 serde_bytes = "0.11"
-ssh2 = "0.9.5"
 crc32fast = "1.4"
 dashmap = "5.5"
 base64 = "0.22"

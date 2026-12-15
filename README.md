@@ -149,7 +149,7 @@ the config path.
 ### Prerequisites
 
 - Rust toolchain (cargo, rustc)
-- A C compiler, for the vendored C dependencies (SQLite, libssh2, zlib):
+- A C compiler, for the vendored C dependencies (SQLite, and AWS-LC for rustls):
   - **macOS**: Xcode Command Line Tools (`xcode-select --install`)
   - **Ubuntu/Debian**: `apt install build-essential`
   - **Windows**: [Visual Studio Build Tools](https://visualstudio.microsoft.com/downloads/) with the **Desktop development with C++** workload (provides the MSVC toolchain Rust's `x86_64-pc-windows-msvc` target links against)
@@ -482,60 +482,6 @@ The tests verify:
 - WAV files: Exact sample match between input and concatenated split outputs
 - Opus files: Continuous granule positions and sample count verification
 - Edge cases: Various split intervals, boundary conditions, prime sample counts
-
-### Running SFTP Tests
-
-The SFTP module includes integration tests that are ignored by default. These tests require rclone to provide a test SFTP server.
-
-**Prerequisites:**
-
-Install rclone if not already installed:
-```bash
-# macOS
-brew install rclone
-
-# Ubuntu/Debian
-sudo apt install rclone
-
-# Or download from https://rclone.org/downloads/
-```
-
-**Automated Testing (Recommended):**
-
-Use the provided helper script that automatically starts rclone and runs the tests:
-
-```bash
-./scripts/run-sftp-tests.sh
-```
-
-The script will:
-- Start rclone SFTP server with `:memory:` backend
-- Run all SFTP integration tests
-- Automatically clean up the server when done
-
-**Manual Testing (Alternative):**
-
-1. Start rclone SFTP test server in a separate terminal:
-```bash
-rclone serve sftp :memory: --addr :13222 --user demo --pass demo
-```
-
-2. Run the SFTP integration tests:
-```bash
-cargo test --test sftp_test -- --ignored
-```
-
-3. Stop the server with `Ctrl+C` (memory backend is automatically discarded)
-
-**What Gets Tested:**
-- Small file uploads (1KB)
-- Large file uploads (10MB) with progress callbacks
-- Streaming uploads from memory without local files
-- Nested directory creation (including multiple files in same directory)
-- Atomic vs non-atomic upload modes
-- **CRC32 checksum validation** for all uploads (data integrity)
-- **Temporary file cleanup** verification (no `.tmpupload` files left behind)
-- Connection and authentication error handling
 
 ## Recording Session Boundaries
 

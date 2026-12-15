@@ -161,9 +161,8 @@ fn receiver_from_config(
 
     // Load credentials and get password for PostgreSQL
     let credentials = save_audio_stream::credentials::load_credentials()?;
-    let password = save_audio_stream::credentials::get_password(
+    let password = save_audio_stream::credentials::get_postgres_password(
         &credentials,
-        save_audio_stream::credentials::CredentialType::Postgres,
         &sync_config.database.credential_profile,
     )
     .map_err(|e| {
@@ -220,9 +219,8 @@ fn replace_source_command(
 
     // Load credentials and get password for PostgreSQL
     let credentials = save_audio_stream::credentials::load_credentials()?;
-    let password = save_audio_stream::credentials::get_password(
+    let password = save_audio_stream::credentials::get_postgres_password(
         &credentials,
-        save_audio_stream::credentials::CredentialType::Postgres,
         &sync_config.database.credential_profile,
     )
     .map_err(|e| {
