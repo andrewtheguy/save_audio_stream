@@ -18,23 +18,16 @@ FROM debian:trixie-slim
 
 LABEL org.opencontainers.image.source=https://github.com/andrewtheguy/save_audio_stream
 
-# ca-certificates for HTTPS stream sources. The three libraries are named
-# explicitly rather than left to arrive transitively: `ldd` on the release
-# binary shows libssl.so.3, libcrypto.so.3, libz.so.1 and libzstd.so.1 —
-# reqwest's native-tls and ssh2's libssh2 both link OpenSSL. Naming them means a
-# change to the dependency chain fails here, not at the first HTTPS request.
-#
-# `libssl3` is deliberate even though trixie ships the package as `libssl3t64`
-# (the 64-bit time_t transition): apt resolves the old name to it, and writing
-# the name the linker reports keeps this line legible. Verified against the
-# built image — it installs libssl3t64 3.5.6.
+# ca-certificates for HTTPS stream sources: TLS is rustls, compiled into the
+# binary, and it verifies servers against the system CA store. `ldd` on the
+# release binary shows only libc, libm and libgcc_s, all in the base image.
 #
 # tini because save_audio_stream does not install a SIGTERM handler: as PID 1 it
 # would inherit the default "ignore" disposition, and `docker stop` would time
 # out after 10s and SIGKILL it mid-write. SQLite's WAL wants a cleaner close
 # than that.
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      ca-certificates libssl3 zlib1g libzstd1 tini \
+      ca-certificates tini \
     && rm -rf /var/lib/apt/lists/*
 
 # The version is part of the on-disk layout, not decoration: save_audio_stream
@@ -63,7 +56,7 @@ RUN ln -s "versions/${VERSION}" /opt/save_audio_stream/current \
 #     ghcr.io/andrewtheguy/save_audio_stream:vX.Y.Z record
 #
 # Passwords can come from the environment instead of the credentials file
-# (CRED_SFTP_<PROFILE>_PASSWORD, CRED_POSTGRES_<PROFILE>_PASSWORD — see
+# (CRED_POSTGRES_<PROFILE>_PASSWORD — see
 # src/credentials.rs), which is usually the better answer in a container.
 #
 # Recordings have to outlive the container, so unlike the config directory this

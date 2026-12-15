@@ -324,7 +324,7 @@ jobs:
       - name: Smoke test the image
         run: |
           # Proves the release binary actually runs on this base image — a glibc
-          # or OpenSSL mismatch would only ever surface here — and that the image
+          # or missing-library mismatch would only ever surface here — and that the image
           # contents match the release being published.
           got=$(docker run --rm "${GHCR_IMAGE}:${IMAGE_TAG}" --version)
           echo "image reports: ${got}"

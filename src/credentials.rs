@@ -6,16 +6,11 @@ use std::path::PathBuf;
 ///
 /// Format:
 /// ```toml
-/// [sftp.profile_name]
-/// password = "your_sftp_password_here"
-///
 /// [postgres.profile_name]
 /// password = "your_postgres_password_here"
 /// ```
 #[derive(Debug, Clone, Deserialize, Default)]
 pub struct Credentials {
-    #[serde(default)]
-    pub sftp: HashMap<String, CredentialProfile>,
     #[serde(default)]
     pub postgres: HashMap<String, CredentialProfile>,
 }
@@ -23,13 +18,6 @@ pub struct Credentials {
 #[derive(Debug, Clone, Deserialize)]
 pub struct CredentialProfile {
     pub password: String,
-}
-
-/// Credential type for looking up passwords
-#[derive(Debug, Clone, Copy)]
-pub enum CredentialType {
-    Sftp,
-    Postgres,
 }
 
 /// Get the default credentials file path.
@@ -56,13 +44,9 @@ pub fn load_credentials() -> Result<Option<Credentials>, Box<dyn std::error::Err
     Ok(Some(credentials))
 }
 
-/// Build environment variable name for a credential
-/// e.g., sftp + default -> CRED_SFTP_DEFAULT_PASSWORD
-fn build_env_var_name(cred_type: CredentialType, profile: &str) -> String {
-    let type_name = match cred_type {
-        CredentialType::Sftp => "SFTP",
-        CredentialType::Postgres => "POSTGRES",
-    };
+/// Build the environment variable name for a PostgreSQL credential profile
+/// e.g., default -> CRED_POSTGRES_DEFAULT_PASSWORD
+fn build_env_var_name(profile: &str) -> String {
     // Replace non-alphanumeric chars with underscore and uppercase
     let profile_normalized: String = profile
         .chars()
@@ -74,45 +58,36 @@ fn build_env_var_name(cred_type: CredentialType, profile: &str) -> String {
             }
         })
         .collect();
-    format!("CRED_{}_{}_PASSWORD", type_name, profile_normalized)
+    format!("CRED_POSTGRES_{}_PASSWORD", profile_normalized)
 }
 
-/// Get password for a specific profile and credential type
+/// Get the PostgreSQL password for a credential profile
 ///
 /// Checks in order:
-/// 1. Environment variable: CRED_{TYPE}_{PROFILE}_PASSWORD
-///    (e.g., CRED_SFTP_DEFAULT_PASSWORD, CRED_POSTGRES_MY_SERVER_PASSWORD)
+/// 1. Environment variable: CRED_POSTGRES_{PROFILE}_PASSWORD
+///    (e.g., CRED_POSTGRES_MY_SERVER_PASSWORD)
 /// 2. Credentials file: ~/.config/save_audio_stream/credentials.toml
-pub fn get_password(
+pub fn get_postgres_password(
     credentials: &Option<Credentials>,
-    cred_type: CredentialType,
     profile: &str,
 ) -> Result<String, String> {
     // First, check environment variable
-    let env_var_name = build_env_var_name(cred_type, profile);
+    let env_var_name = build_env_var_name(profile);
     if let Ok(password) = std::env::var(&env_var_name) {
         return Ok(password);
     }
 
     // Fall back to credentials file
-    let section_name = match cred_type {
-        CredentialType::Sftp => "sftp",
-        CredentialType::Postgres => "postgres",
-    };
-
     match credentials {
         Some(creds) => {
-            let profiles = match cred_type {
-                CredentialType::Sftp => &creds.sftp,
-                CredentialType::Postgres => &creds.postgres,
-            };
-            profiles
+            creds
+                .postgres
                 .get(profile)
                 .map(|p| p.password.clone())
                 .ok_or_else(|| {
                     format!(
-                        "Credential profile '[{}.{}]' not found. Set {} or add to credentials file",
-                        section_name, profile, env_var_name
+                        "Credential profile '[postgres.{}]' not found. Set {} or add to credentials file",
+                        profile, env_var_name
                     )
                 })
         }
