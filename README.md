@@ -178,13 +178,14 @@ cargo run -- inspect path/to/show.sqlite
 ```
 
 `cargo run` is the entry point. `build.rs` runs `bun install --frozen-lockfile`
-and `bun run build` for you, writing the bundle into Cargo's private `OUT_DIR`, and `src/web.rs` compiles every file
-in it into the binary — in debug and release alike, so there is one serving path
-and the binary is one file with no web root beside it. The frontend sources are
-declared as Cargo inputs, so editing the frontend rebuilds the bundle on the
-next `cargo` invocation, and the build fails outright if the bundle has no
-`index.html`. The same commands work on macOS, Linux and Windows (PowerShell);
-`cargo build --release` puts the binary at `target/release/save_audio_stream`.
+and `bun run build` for you, writing the bundle into Cargo's private `OUT_DIR`,
+and `src/web.rs` compiles every file in it into the binary — in debug and
+release alike, so there is one serving path and the binary is one file with no
+web root beside it. The frontend sources are declared as Cargo inputs, so
+editing the frontend rebuilds the bundle on the next `cargo` invocation, and the
+build fails outright if the bundle has no `index.html`. The same commands work
+on macOS, Linux and Windows (PowerShell); `cargo build --release` puts the
+binary at `target/release/save_audio_stream`.
 
 To build the frontend somewhere bun is not installed, build it once elsewhere
 and hand the directory to `build.rs`, which stages it instead of running bun.

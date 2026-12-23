@@ -1,3 +1,5 @@
+default_job = "build"
+
 [jobs.build]
 command = ["cargo", "build"]
 need_stdout = false
@@ -5,6 +7,3 @@ need_stdout = false
 [jobs.check]
 command = ["cargo", "check"]
 need_stdout = false
-
-[default]
-job = "build"
