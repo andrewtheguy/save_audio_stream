@@ -51,7 +51,8 @@ fn parse_opus_packets(data: &[u8]) -> Result<Vec<Vec<u8>>, String> {
 
 /// The first and last byte a `Range` header asks for, out of `total_len`. None
 /// when there is no such header, or it is malformed, cannot be satisfied or asks
-/// for several ranges: the whole body answers those.
+/// for several ranges: the whole body answers those. A number with a leading `+`
+/// is malformed too, but is read as the number.
 fn requested_range(headers: &HeaderMap, total_len: u64) -> Option<(u64, u64)> {
     let last = total_len.checked_sub(1)?;
     let range = headers.get(header::RANGE)?.to_str().ok()?;
@@ -1350,9 +1351,9 @@ async fn receiver_mode_handler() -> impl IntoResponse {
     )
 }
 
-/// How many shows a listing checks at a time. Each takes a connection, and
-/// PostgreSQL allows 100 in all by default.
-const MAX_CONCURRENT_SHOW_CHECKS: usize = 20;
+/// How many shows are checked at a time, by all listings together. Each takes a
+/// connection, and PostgreSQL allows 100 in all by default.
+static SHOW_CHECK_SLOTS: Semaphore = Semaphore::const_new(20);
 
 /// The audio format of a show, or None when its database cannot be read
 async fn show_audio_format(state: &ReceiverAppState, show_name: &str) -> Option<String> {
@@ -1422,13 +1423,11 @@ async fn receiver_shows_handler(
 
     // Ask every show's database at the same time, so that one that is slow to
     // answer does not hold up the rest
-    let slots = StdArc::new(Semaphore::new(MAX_CONCURRENT_SHOW_CHECKS));
     let mut checks = JoinSet::new();
     for name in show_names {
         let state = state.clone();
-        let slots = slots.clone();
         checks.spawn(async move {
-            let _slot = slots.acquire().await.expect("never closed");
+            let _slot = SHOW_CHECK_SLOTS.acquire().await.expect("never closed");
             let audio_format = show_audio_format(&state, &name).await;
             ReceiverShowInfo { name, audio_format }
         });
