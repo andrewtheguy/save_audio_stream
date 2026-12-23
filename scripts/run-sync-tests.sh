@@ -19,8 +19,9 @@ set -euo pipefail
 
 PG_IMAGE="docker.io/library/postgres:17-alpine"
 pg_port="${TEST_POSTGRES_PORT:-55433}"
-pg_container="save-audio-stream-test-$$"
 container_runtime=""
+scratch="$(mktemp -d)"
+cid_file="${scratch}/postgres.cid"
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
@@ -33,10 +34,13 @@ fail() {
     exit 1
 }
 
+# Removes only the container this run created: the runtime writes its ID to
+# cid_file on creation, so there is none when creating it failed.
 cleanup() {
-    if [[ -n "$container_runtime" ]]; then
-        "$container_runtime" rm --force "$pg_container" >/dev/null 2>&1 || true
+    if [[ -s "$cid_file" ]]; then
+        "$container_runtime" rm --force "$(<"$cid_file")" >/dev/null 2>&1 || true
     fi
+    rm -rf "$scratch"
 }
 trap cleanup EXIT
 
@@ -49,10 +53,11 @@ if [[ -z "${TEST_POSTGRES_URL:-}" ]]; then
         fail "podman or docker is required, or set TEST_POSTGRES_URL"
     fi
     info "starting Postgres (${PG_IMAGE}) on 127.0.0.1:${pg_port} via ${container_runtime}"
-    "$container_runtime" run --detach --rm --name "$pg_container" \
+    "$container_runtime" run --detach --rm --cidfile "$cid_file" \
         --env POSTGRES_PASSWORD=test \
         --publish "127.0.0.1:${pg_port}:5432" \
         "$PG_IMAGE" >/dev/null
+    pg_container="$(<"$cid_file")"
     TEST_POSTGRES_URL="postgres://postgres@127.0.0.1:${pg_port}"
     TEST_POSTGRES_PASSWORD="test"
 
