@@ -58,8 +58,7 @@ pub struct MultiSessionConfig {
     /// Array of recording sessions
     pub sessions: Vec<SessionConfig>,
     /// Global output directory for all sessions
-    /// (default: the `recordings` directory under the resolved data directory,
-    /// `<prefix>/data/recordings` on an installed system — see `paths.rs`)
+    /// (default: `recordings` under the data directory `paths.rs` resolves)
     pub output_dir: Option<PathBuf>,
     /// Global API server port for all sessions (default: 17000)
     #[serde(default = "default_api_port")]

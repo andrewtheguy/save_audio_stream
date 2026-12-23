@@ -1,135 +1,79 @@
 #!/usr/bin/env bash
-# save_audio_stream network installer for Linux and macOS.
+# save_audio_stream installer for Linux and macOS.
 #
 #   curl -fsSL https://raw.githubusercontent.com/andrewtheguy/save_audio_stream/main/install.sh | bash
 #
-# Downloads the release tarball for your platform, verifies its SHA-256 against
-# the GitHub-published digest, and lays it out under <prefix> with a launcher on
-# PATH (see packaging/install.sh for the on-disk layout).
+# Downloads the release binary for this platform, verifies its SHA-256 against
+# the digest GitHub publishes, and puts it in BINDIR. Run it again to upgrade.
 #
 # Usage: install.sh [RELEASE_TAG]
-# Env:   PREFIX (default /opt/save_audio_stream), BINDIR (default /usr/local/bin)
+# Env:   BINDIR (default ~/.local/bin)
 set -euo pipefail
 
-REPO_OWNER="andrewtheguy"
-REPO_NAME="save_audio_stream"
-PREFIX="${PREFIX:-/opt/save_audio_stream}"
-BINDIR="${BINDIR:-/usr/local/bin}"
-tmp_dir=""
+name="save_audio_stream"
+repo="andrewtheguy/${name}"
+bindir="${BINDIR:-$HOME/.local/bin}"
+tmp=""
+trap '[ -z "$tmp" ] || rm -f "$tmp"' EXIT
 
-RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[1;33m'; NC='\033[0m'
-info()  { echo -e "${GREEN}[INFO]${NC} $1"; }
-warn()  { echo -e "${YELLOW}[WARN]${NC} $1"; }
-error() { echo -e "${RED}[ERROR]${NC} $1" >&2; }
-
-cleanup() {
-  if [ -n "$tmp_dir" ]; then
-    rm -rf "$tmp_dir"
-  fi
-}
-
-trap cleanup EXIT
+die() { echo "error: $1" >&2; exit 1; }
 
 fetch() {
   # fetch <url> -> stdout
   if command -v curl >/dev/null 2>&1; then curl -fsSL "$1"
   elif command -v wget >/dev/null 2>&1; then wget -qO- "$1"
-  else error "need curl or wget"; exit 1; fi
-}
-
-download() {
-  # download <url> <out>
-  if command -v curl >/dev/null 2>&1; then curl -fL -o "$2" "$1"
-  elif command -v wget >/dev/null 2>&1; then wget -O "$2" "$1"
-  else error "need curl or wget"; exit 1; fi
+  else die "need curl or wget"; fi
 }
 
 sha256() {
-  if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1
-  elif command -v shasum >/dev/null 2>&1; then shasum -a 256 "$1" | cut -d' ' -f1
-  else error "need sha256sum or shasum"; exit 1; fi
+  if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1"
+  elif command -v shasum >/dev/null 2>&1; then shasum -a 256 "$1"
+  else die "need sha256sum or shasum"; fi | cut -d' ' -f1
 }
 
-detect_platform() {
-  case "$(uname -s)" in
-    Linux)  OS=linux ;;
-    Darwin) OS=macos ;;
-    *) error "unsupported OS: $(uname -s) (Linux/macOS only — Windows has an installer)"; exit 1 ;;
-  esac
-  case "$(uname -m)" in
-    x86_64|amd64)  ARCH=x86_64 ;;
-    arm64|aarch64) ARCH=arm64 ;;
-    *) error "unsupported arch: $(uname -m)"; exit 1 ;;
-  esac
-}
-
-latest_tag() {
-  fetch "https://api.github.com/repos/${REPO_OWNER}/${REPO_NAME}/releases/latest" \
-    | grep -m1 '"tag_name"' | sed -E 's/.*"tag_name": *"([^"]+)".*/\1/'
-}
-
+# In a function so a download of this script that is cut short runs nothing.
 main() {
-  detect_platform
-  local tag="${1:-}"
-  [ -n "$tag" ] || { info "resolving latest release…"; tag="$(latest_tag)"; }
-  [ -n "$tag" ] || { error "could not determine a release tag"; exit 1; }
+  local platform release json tag asset expected actual found
+  case "$(uname -s)-$(uname -m)" in
+    Linux-x86_64)  platform=linux-x86_64 ;;
+    Linux-aarch64) platform=linux-arm64 ;;
+    Darwin-arm64)  platform=macos-arm64 ;;
+    *) die "no release binary for $(uname -s) $(uname -m)" ;;
+  esac
+  asset="${name}-${platform}"
 
-  local version="${tag#v}"
-  local asset="${REPO_NAME}-${version}-${OS}-${ARCH}.tar.gz"
-  info "installing ${REPO_NAME} ${tag} (${OS}-${ARCH})"
+  release=latest
+  [ -z "${1:-}" ] || release="tags/$1"
+  json="$(fetch "https://api.github.com/repos/${repo}/releases/${release}")" \
+    || die "could not read release ${1:-latest} from GitHub"
+  tag="$(sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' <<<"$json")"
+  # The digest follows the name inside the asset's own entry.
+  expected="$(awk -v asset="\"${asset}\"" '
+    /"name":/ { mine = index($0, asset) }
+    mine && /"digest":/ && match($0, /sha256:[0-9a-f]+/) { print substr($0, RSTART + 7, RLENGTH - 7) }
+  ' <<<"$json")"
+  [ -n "$expected" ] || die "release ${tag} has no ${asset}"
 
-  # Look up the asset + its digest from the release metadata (integrity check).
-  local release_json
-  release_json="$(fetch "https://api.github.com/repos/${REPO_OWNER}/${REPO_NAME}/releases/tags/${tag}")"
-  if echo "$release_json" | grep -q '"message": *"Not Found"'; then
-    error "release ${tag} not found"; exit 1
+  echo ">> downloading ${asset} ${tag}"
+  mkdir -p "$bindir"
+  # Beside its destination, so the final step is a rename: a running copy keeps
+  # the file it started from.
+  tmp="$(mktemp "$bindir/.${name}.XXXXXX")"
+  fetch "https://github.com/${repo}/releases/download/${tag}/${asset}" > "$tmp"
+  actual="$(sha256 "$tmp")"
+  [ "$actual" = "$expected" ] || die "checksum mismatch: expected ${expected}, got ${actual}"
+  chmod 755 "$tmp"
+  "$tmp" --version >/dev/null || die "the downloaded binary does not run on this machine"
+  mv -f "$tmp" "$bindir/$name"
+  tmp=""
+  echo ">> installed $("$bindir/$name" --version) to $bindir/$name"
+
+  found="$(command -v "$name" || true)"
+  if [ -z "$found" ]; then
+    echo ">> $bindir is not in your PATH; add it in your shell profile"
+  elif [ "$found" != "$bindir/$name" ]; then
+    echo ">> warning: your PATH finds another copy first: $found"
   fi
-  local expected
-  if command -v jq >/dev/null 2>&1; then
-    # Select the asset by exact name and strip the "sha256:" prefix.
-    expected="$(echo "$release_json" \
-      | jq -r --arg n "$asset" '.assets[] | select(.name == $n) | .digest // empty' \
-      | head -1 | sed 's/^sha256://')"
-  else
-    # Fallback: scan the JSON textually near the matching asset name.
-    expected="$(echo "$release_json" | grep -A40 "\"name\": *\"${asset}\"" \
-      | grep '"digest"' | head -1 | grep -o 'sha256:[a-f0-9]*' | cut -d: -f2)"
-  fi
-  if [ -z "$expected" ]; then
-    error "no ${asset} in release ${tag} (unsupported platform for this release?)"; exit 1
-  fi
-
-  tmp_dir="$(mktemp -d)"
-  local url="https://github.com/${REPO_OWNER}/${REPO_NAME}/releases/download/${tag}/${asset}"
-  info "downloading ${asset}"
-  download "$url" "$tmp_dir/$asset"
-
-  info "verifying checksum"
-  local actual; actual="$(sha256 "$tmp_dir/$asset")"
-  if [ "$actual" != "$expected" ]; then
-    error "checksum mismatch — expected ${expected}, got ${actual}"; exit 1
-  fi
-  info "checksum ok: ${actual:0:16}…"
-
-  tar -xzf "$tmp_dir/$asset" -C "$tmp_dir"
-  local extracted="$tmp_dir/${REPO_NAME}-${version}"
-  [ -x "$extracted/install.sh" ] || { error "bundled install.sh missing"; exit 1; }
-
-  # System prefixes usually need root; escalate only if we can't write.
-  local sudo=""
-  if [ ! -w "$(dirname "$PREFIX")" ] || [ ! -w "$BINDIR" ]; then
-    if [ "$(id -u)" -ne 0 ] && command -v sudo >/dev/null 2>&1; then
-      warn "elevating with sudo to write ${PREFIX} and ${BINDIR}"
-      sudo=sudo
-    fi
-  fi
-
-  $sudo env PREFIX="$PREFIX" BINDIR="$BINDIR" "$extracted/install.sh"
-
-  echo
-  info "done — run: save_audio_stream record"
-  info "edit config: ${PREFIX}/etc/record.toml"
-  info "recordings:  ${PREFIX}/data/recordings"
 }
 
 main "$@"

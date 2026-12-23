@@ -41,7 +41,7 @@ network=(--network host)
 
 # Outside the workspace, which the driver replaces on every run, so a second build is warm.
 cache="${CARGO_TARGET_DIR:-$work/target}"
-mkdir -p "$cache/target" "$cache/registry" out context/bin context/share/doc/save_audio_stream
+mkdir -p "$cache/target" "$cache/registry" out context
 
 echo ">> compiling save_audio_stream ${VERSION} with --features aac for linux/${arch}"
 # shellcheck disable=SC2016  # the script is the container's to expand
@@ -54,19 +54,14 @@ echo ">> compiling save_audio_stream ${VERSION} with --features aac for linux/${
   docker.io/library/rust:1-trixie \
   bash -euo pipefail -c '
     cargo build --release --locked --features aac
-    cp /cargo-target/release/save_audio_stream /work/context/bin/save_audio_stream
-    got="$(/work/context/bin/save_audio_stream --version)"
+    cp /cargo-target/release/save_audio_stream /work/context/save_audio_stream
+    got="$(/work/context/save_audio_stream --version)"
     echo "   built: $got"
   '
-
-for name in record receiver credentials; do
-  cp "source/packaging/etc/${name}.toml.example" "context/share/doc/save_audio_stream/${name}.toml.example"
-done
 
 echo ">> building ${IMAGE}:${TAG}-${arch}"
 "${podman[@]}" build "${network[@]}" \
   -f source/packaging/Dockerfile \
-  --build-arg "VERSION=${VERSION}" \
   --label "org.opencontainers.image.revision=${COMMIT}" \
   -t "${IMAGE}:${TAG}-${arch}" \
   context

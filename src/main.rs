@@ -20,7 +20,7 @@ enum Command {
     /// Record audio from multiple streams
     Record {
         /// Path to multi-session config file (TOML format with [[sessions]] array)
-        /// Default: record.toml in the installed config directory
+        /// Default: record.toml in the config directory
         #[arg(short, long, default_value_os_t = paths::config_path("record.toml"))]
         config: PathBuf,
 
@@ -48,7 +48,7 @@ enum Command {
     /// Receive and browse synced shows from remote server
     Receiver {
         /// Path to receiver config file (TOML format, same as sync config)
-        /// Default: receiver.toml in the installed config directory
+        /// Default: receiver.toml in the config directory
         #[arg(short, long, default_value_os_t = paths::config_path("receiver.toml"))]
         config: PathBuf,
 
@@ -64,7 +64,7 @@ enum Command {
     /// timestamp proximity and updates the receiver's tracking metadata.
     ReplaceSource {
         /// Path to receiver config file (TOML format, same as sync config)
-        /// Default: receiver.toml in the installed config directory
+        /// Default: receiver.toml in the config directory
         #[arg(short, long, default_value_os_t = paths::config_path("receiver.toml"))]
         config: PathBuf,
 

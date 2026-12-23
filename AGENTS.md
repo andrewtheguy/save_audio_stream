@@ -6,8 +6,7 @@ The project is not finalized yet: no backward compatibility or migration path fo
 
 - Backend: Rust (axum + sqlx) at the repo root (`src/`), one binary `save_audio_stream` with `record`, `receiver` and `inspect` subcommands among others. Every build, debug included, embeds the frontend (`build.rs` runs `bun run build` → `src/web.rs`).
 - Frontend: Vite + React + TypeScript in `frontend/`. Package manager: `bun` (never npm), at the version `packageManager` names in `frontend/package.json`, which CI reads too.
-- Python is only for standalone scripts: there is no Python project or shared environment. Run the ones under `scripts/` with `uv run`; each declares its own requirements in its `# /// script` header.
-- Design docs are in `docs/`; packaging and releases in `packaging/README.md`.
+- Design docs are in `docs/`; releases in the README's "Releasing" section.
 
 ## Validation commands
 
@@ -52,5 +51,5 @@ After a frontend change, rerun `cargo run` (or `cargo build`) before checking it
 
 ## Conventions
 
-- The package version lives only in `Cargo.toml` and `Cargo.lock`; bump it with `uv run scripts/bump_version.py <version>`. `frontend/package.json` has no version field.
+- The package version lives only in `Cargo.toml` and `Cargo.lock`; bump it by editing `Cargo.toml` and running `cargo update --workspace`. `frontend/package.json` has no version field.
 - Use `tmp/` for temporary files (gitignored).
