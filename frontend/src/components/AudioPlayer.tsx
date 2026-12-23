@@ -45,6 +45,11 @@ function formatTimestampTimeOnly(timestampMs: number): string {
   return date.toLocaleTimeString();
 }
 
+// A pause, or a new source, while play() is still waiting for data rejects it; nothing failed
+function isPlayInterrupted(err: unknown): boolean {
+  return err instanceof DOMException && err.name === "AbortError";
+}
+
 export function AudioPlayer({
   format,
   startId,
@@ -285,7 +290,8 @@ export function AudioPlayer({
 
       // Restore play state
       if (wasPlayingRef.current) {
-        audio.play().catch((err) => {
+        audio.play().catch((err: unknown) => {
+          if (isPlayInterrupted(err)) return;
           console.error("Failed to resume playback after reload:", err);
           setError("Failed to resume playback");
         });
@@ -425,6 +431,7 @@ export function AudioPlayer({
 
     setIsLoading(true);
     audioRef.current.play().catch((err: unknown) => {
+      if (isPlayInterrupted(err)) return;
       console.error("Play error:", err);
       setError("Failed to play audio");
       setIsLoading(false);

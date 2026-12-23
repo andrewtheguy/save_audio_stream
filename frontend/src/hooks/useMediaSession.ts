@@ -25,7 +25,9 @@ const ACTIONS: MediaSessionAction[] = [
 ];
 
 // The OS advances its own clock while playing, so it only needs the position when playback
-// starts, stops, recovers from a stall, or jumps
+// starts, stops, recovers from a stall, or jumps.
+// Known limitation: the OS clock runs on during a stall, until "playing" corrects it. Only
+// reporting "paused" would hold it, and a headset's button would then send play, not pause.
 const POSITION_EVENTS = ["play", "playing", "pause", "seeking", "seeked"];
 
 interface MediaSessionOptions {
