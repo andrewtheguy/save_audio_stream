@@ -1,6 +1,6 @@
 import Hls from "hls.js";
 import type React from "react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 
 interface AudioPlayerProps {
   format: string;
@@ -145,12 +145,6 @@ export function AudioPlayer({
     };
   }, [duration, currentTime, selectedHourIndex, sessionTimestamp]);
 
-  // Reset hour initialization when session changes
-  useEffect(() => {
-    hourInitializedRef.current = false;
-    setSelectedHourIndex(0);
-  }, [sectionId]);
-
   // Initialize selectedHourIndex to the hour containing the initial/current position
   useEffect(() => {
     if (!hourInitializedRef.current && duration > 0) {
@@ -170,19 +164,23 @@ export function AudioPlayer({
   }, [duration, initialTime, currentTime, sessionTimestamp]);
 
   // Save playback position to localStorage (per-session)
-  const savePlaybackPosition = (position: number) => {
-    try {
-      // Save position for this specific session
-      const positionKey = `${dbUniqueId}_position_${sectionId}`;
-      localStorage.setItem(positionKey, position.toString());
+  // Tied to its session, so a cleanup always saves under the session that was playing
+  const savePlaybackPosition = useCallback(
+    (position: number) => {
+      try {
+        // Save position for this specific session
+        const positionKey = `${dbUniqueId}_position_${sectionId}`;
+        localStorage.setItem(positionKey, position.toString());
 
-      // Also track this as the last played session
-      const lastSessionKey = `${dbUniqueId}_lastSession`;
-      localStorage.setItem(lastSessionKey, sectionId.toString());
-    } catch (err) {
-      console.error("Failed to save playback position:", err);
-    }
-  };
+        // Also track this as the last played session
+        const lastSessionKey = `${dbUniqueId}_lastSession`;
+        localStorage.setItem(lastSessionKey, sectionId.toString());
+      } catch (err) {
+        console.error("Failed to save playback position:", err);
+      }
+    },
+    [dbUniqueId, sectionId],
+  );
 
   // Construct stream URL based on whether we're in receiver mode (showName provided) or inspect mode
   const basePath = showName ? `/api/show/${showName}` : "/api";
@@ -191,6 +189,32 @@ export function AudioPlayer({
       ? `${basePath}/playlist.m3u8?start_id=${startId}&end_id=${endId}`
       : `${basePath}/opus-playlist.m3u8?start_id=${startId}&end_id=${endId}`;
 
+  // Restore position: prioritize saved position (from reload) over initialTime (from mount)
+  const restorePosition = useEffectEvent((audio: HTMLAudioElement) => {
+    if (savedPositionRef.current !== null) {
+      console.log(
+        `Restoring position after reload: ${savedPositionRef.current}, wasPlaying: ${wasPlayingRef.current}`,
+      );
+      audio.currentTime = savedPositionRef.current;
+
+      // Restore play state
+      if (wasPlayingRef.current) {
+        audio.play().catch((err) => {
+          console.error("Failed to resume playback after reload:", err);
+          setError("Failed to resume playback");
+        });
+      }
+
+      // Clear saved state
+      savedPositionRef.current = null;
+      wasPlayingRef.current = false;
+    } else if (initialTime !== undefined) {
+      // Initial mount: restore from localStorage
+      audio.currentTime = initialTime;
+    }
+  });
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies(hlsReloadKey): bumped to reload the same stream after a fatal error
   useEffect(() => {
     if (!audioRef.current) return;
 
@@ -254,58 +278,14 @@ export function AudioPlayer({
         retryCountRef.current = 0;
         setError(null);
 
-        // Restore position: prioritize saved position (from reload) over initialTime (from mount)
-        if (savedPositionRef.current !== null && audioRef.current) {
-          console.log(
-            `Restoring position after reload: ${savedPositionRef.current}, wasPlaying: ${wasPlayingRef.current}`,
-          );
-          audioRef.current.currentTime = savedPositionRef.current;
-
-          // Restore play state
-          if (wasPlayingRef.current) {
-            audioRef.current.play().catch((err) => {
-              console.error("Failed to resume playback after reload:", err);
-              setError("Failed to resume playback");
-            });
-          }
-
-          // Clear saved state
-          savedPositionRef.current = null;
-          wasPlayingRef.current = false;
-        } else if (initialTime !== undefined && audioRef.current) {
-          // Initial mount: restore from localStorage
-          audioRef.current.currentTime = initialTime;
-        }
+        if (audioRef.current) restorePosition(audioRef.current);
       });
     } else if (audioRef.current.canPlayType("application/vnd.apple.mpegurl")) {
       // Native HLS support (Safari)
       audioRef.current.src = streamUrl;
       // Restore playback position after metadata loads
       const handleLoadedMetadata = () => {
-        if (!audioRef.current) return;
-
-        // Restore position: prioritize saved position (from reload) over initialTime (from mount)
-        if (savedPositionRef.current !== null) {
-          console.log(
-            `Restoring position after reload (Safari): ${savedPositionRef.current}, wasPlaying: ${wasPlayingRef.current}`,
-          );
-          audioRef.current.currentTime = savedPositionRef.current;
-
-          // Restore play state
-          if (wasPlayingRef.current) {
-            audioRef.current.play().catch((err) => {
-              console.error("Failed to resume playback after reload:", err);
-              setError("Failed to resume playback");
-            });
-          }
-
-          // Clear saved state
-          savedPositionRef.current = null;
-          wasPlayingRef.current = false;
-        } else if (initialTime !== undefined) {
-          // Initial mount: restore from localStorage
-          audioRef.current.currentTime = initialTime;
-        }
+        if (audioRef.current) restorePosition(audioRef.current);
       };
       audioRef.current.addEventListener("loadedmetadata", handleLoadedMetadata);
       setIsLoading(false);
@@ -329,7 +309,7 @@ export function AudioPlayer({
         hlsRef.current = null;
       }
     };
-  }, [format, streamUrl, showName, hlsReloadKey]);
+  }, [streamUrl, hlsReloadKey]);
 
   useEffect(() => {
     const audio = audioRef.current;
@@ -407,7 +387,7 @@ export function AudioPlayer({
       audio.removeEventListener("playing", handlePlaying);
       audio.removeEventListener("canplay", handleCanPlay);
     };
-  }, [dbUniqueId, sectionId]);
+  }, [savePlaybackPosition]);
 
   const togglePlayPause = () => {
     if (!audioRef.current) return;
@@ -529,7 +509,6 @@ export function AudioPlayer({
     }
     prevHourIndexRef.current = hourViewData.currentHourIndex;
   }, [
-    currentTime,
     timeMode,
     isPlaying,
     selectedHourIndex,

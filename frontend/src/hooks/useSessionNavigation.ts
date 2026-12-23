@@ -21,6 +21,16 @@ interface UseSessionNavigationResult {
   handleGoToActiveSession: () => void;
 }
 
+// Scroll to the active session card
+function scrollToActiveSession() {
+  requestAnimationFrame(() => {
+    const activeCard = document.querySelector(".session-card.active");
+    if (activeCard) {
+      activeCard.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
+  });
+}
+
 export function useSessionNavigation({
   activeSession,
   sessions,
@@ -30,16 +40,6 @@ export function useSessionNavigation({
   setCurrentPage,
 }: UseSessionNavigationProps): UseSessionNavigationResult {
   const [pendingGoToSession, setPendingGoToSession] = useState<number | null>(null);
-
-  // Scroll to the active session card
-  const scrollToActiveSession = () => {
-    requestAnimationFrame(() => {
-      const activeCard = document.querySelector(".session-card.active");
-      if (activeCard) {
-        activeCard.scrollIntoView({ behavior: "smooth", block: "center" });
-      }
-    });
-  };
 
   // Handle go-to-session after filter is cleared and data is loaded
   useEffect(() => {

@@ -50,16 +50,16 @@ h1 {
   white-space: nowrap;
 }
 
-.reload-sessions-btn:hover:not(:disabled) {
-  background: #0052a3;
-  transform: translateY(-1px);
-  box-shadow: 0 2px 8px rgba(0, 102, 204, 0.3);
-}
-
 .reload-sessions-btn:disabled {
   background: #6c757d;
   cursor: not-allowed;
   opacity: 0.6;
+}
+
+.reload-sessions-btn:hover:not(:disabled) {
+  background: #0052a3;
+  transform: translateY(-1px);
+  box-shadow: 0 2px 8px rgba(0, 102, 204, 0.3);
 }
 
 h2 {
@@ -554,6 +554,51 @@ h2 {
   color: #2c3e50;
 }
 
+.progress-bar {
+  flex: 1;
+  height: 6px;
+  -webkit-appearance: none;
+  appearance: none;
+  background: #dee2e6;
+  border-radius: 3px;
+  outline: none;
+  cursor: pointer;
+}
+
+.progress-bar::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  background: #0066cc;
+  border-radius: 50%;
+  cursor: pointer;
+  transition: background-color 0.2s ease;
+}
+
+.progress-bar::-webkit-slider-thumb:hover {
+  background: #0052a3;
+}
+
+.progress-bar::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  background: #0066cc;
+  border: none;
+  border-radius: 50%;
+  cursor: pointer;
+  transition: background-color 0.2s ease;
+}
+
+.progress-bar::-moz-range-thumb:hover {
+  background: #0052a3;
+}
+
+.progress-bar:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
 .progress-section .progress-bar {
   width: 100%;
   margin-bottom: 0;
@@ -601,15 +646,15 @@ h2 {
   color: #495057;
 }
 
+.skip-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
 .skip-btn:hover:not(:disabled) {
   background: #f8f9fa;
   border-color: #0066cc;
   color: #0066cc;
-}
-
-.skip-btn:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
 }
 
 /* Hour view mode styles */
@@ -640,15 +685,15 @@ h2 {
   margin-top: 2px;
 }
 
+.hour-nav-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
 .hour-nav-btn:hover:not(:disabled) {
   background: #f8f9fa;
   border-color: #0066cc;
   color: #0066cc;
-}
-
-.hour-nav-btn:disabled {
-  opacity: 0.4;
-  cursor: not-allowed;
 }
 
 /* Hide slider thumb when playback is outside selected hour */
@@ -677,15 +722,15 @@ h2 {
   box-sizing: border-box;
 }
 
+.reset-hour-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
 .reset-hour-btn:hover:not(:disabled) {
   background: #f8f9fa;
   border-color: #0066cc;
   color: #0066cc;
-}
-
-.reset-hour-btn:disabled {
-  opacity: 0.4;
-  cursor: not-allowed;
 }
 
 .reset-hour-spacer {
@@ -766,14 +811,14 @@ h2 {
   flex-shrink: 0;
 }
 
-.play-pause-btn:hover:not(:disabled) {
-  background: #0052a3;
-}
-
 .play-pause-btn:disabled {
   background: #6c757d;
   cursor: not-allowed;
   opacity: 0.6;
+}
+
+.play-pause-btn:hover:not(:disabled) {
+  background: #0052a3;
 }
 
 .time-mode-toggle {
@@ -805,51 +850,6 @@ h2 {
   text-align: center;
   flex-shrink: 0;
   white-space: nowrap;
-}
-
-.progress-bar {
-  flex: 1;
-  height: 6px;
-  -webkit-appearance: none;
-  appearance: none;
-  background: #dee2e6;
-  border-radius: 3px;
-  outline: none;
-  cursor: pointer;
-}
-
-.progress-bar::-webkit-slider-thumb {
-  -webkit-appearance: none;
-  appearance: none;
-  width: 14px;
-  height: 14px;
-  background: #0066cc;
-  border-radius: 50%;
-  cursor: pointer;
-  transition: background-color 0.2s ease;
-}
-
-.progress-bar::-webkit-slider-thumb:hover {
-  background: #0052a3;
-}
-
-.progress-bar::-moz-range-thumb {
-  width: 14px;
-  height: 14px;
-  background: #0066cc;
-  border: none;
-  border-radius: 50%;
-  cursor: pointer;
-  transition: background-color 0.2s ease;
-}
-
-.progress-bar::-moz-range-thumb:hover {
-  background: #0052a3;
-}
-
-.progress-bar:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
 }
 
 .volume-icon {
@@ -995,16 +995,16 @@ h2 {
   white-space: nowrap;
 }
 
-.sync-btn:hover:not(:disabled) {
-  background: #218838;
-  transform: translateY(-1px);
-  box-shadow: 0 2px 8px rgba(40, 167, 69, 0.3);
-}
-
 .sync-btn:disabled {
   background: #6c757d;
   cursor: not-allowed;
   opacity: 0.6;
+}
+
+.sync-btn:hover:not(:disabled) {
+  background: #218838;
+  transform: translateY(-1px);
+  box-shadow: 0 2px 8px rgba(40, 167, 69, 0.3);
 }
 
 .sync-status {
@@ -1213,15 +1213,15 @@ a.show-card {
   justify-content: center;
 }
 
+.pagination-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
 .pagination-btn:hover:not(:disabled) {
   background: #e9ecef;
   border-color: #0066cc;
   color: #0066cc;
-}
-
-.pagination-btn:disabled {
-  opacity: 0.4;
-  cursor: not-allowed;
 }
 
 .pagination-info {
