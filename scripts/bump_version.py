@@ -1,4 +1,7 @@
 #!/usr/bin/env python3
+# /// script
+# requires-python = ">=3.11"
+# ///
 """
 Update Cargo package version and refresh Cargo.lock for the workspace crate.
 Intended for CI usage to ensure both manifest and lock step together.

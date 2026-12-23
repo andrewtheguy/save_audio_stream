@@ -6,7 +6,7 @@ The project is not finalized yet: no backward compatibility or migration path fo
 
 - Backend: Rust (axum + sqlx) at the repo root (`src/`), one binary `save_audio_stream` with `record`, `receiver` and `inspect` subcommands among others. Every build, debug included, embeds the frontend (`build.rs` runs `bun run build` → `src/web.rs`).
 - Frontend: Vite + React + TypeScript in `frontend/`. Package manager: `bun` (never npm), at the version `packageManager` names in `frontend/package.json`, which CI reads too.
-- Python is only for convenience scripts. Run the ones under `scripts/` with `uv`.
+- Python is only for standalone scripts: there is no Python project or shared environment. Run the ones under `scripts/` with `uv run`; each declares its own requirements in its `# /// script` header.
 - Design docs are in `docs/`; packaging and releases in `packaging/README.md`.
 
 ## Validation commands
