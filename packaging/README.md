@@ -68,7 +68,6 @@ wanted.
 Local build:
 
 ```sh
-cd frontend && bun install --frozen-lockfile && cd ..
 bash packaging/build-tarball.sh
 ```
 
