@@ -2081,6 +2081,13 @@ async fn test_receiver_serves_show_without_segments() {
         .expect("the range of an empty show should be answered");
     assert_eq!(range.status(), 404);
 
+    for playlist in ["opus-playlist.m3u8", "playlist.m3u8"] {
+        let response = reqwest::get(format!("{show_url}/{playlist}"))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 404, "{playlist}");
+    }
+
     let metadata = reqwest::get(format!("{show_url}/metadata"))
         .await
         .expect("the metadata of an empty show should be answered");
@@ -2089,6 +2096,44 @@ async fn test_receiver_serves_show_without_segments() {
     assert_eq!(metadata["name"], show_name);
     assert_eq!(metadata["min_id"], 0);
     assert_eq!(metadata["max_id"], 0);
+
+    pool.close().await;
+    drop_test_database(&postgres_url, &password, show_name).await;
+}
+
+#[tokio::test]
+#[ignore] // Requires PostgreSQL: TEST_POSTGRES_URL and TEST_POSTGRES_PASSWORD
+async fn test_receiver_playlist_of_missing_segments() {
+    let (postgres_url, password) = get_test_postgres_config()
+        .expect("TEST_POSTGRES_URL and TEST_POSTGRES_PASSWORD must be set");
+    let show_name = "test_receiver_missing_segments";
+    let (show_url, pool) =
+        start_receiver_with_empty_show(&postgres_url, &password, show_name).await;
+
+    // Segments 1 to 4 are gone, as after a cleanup
+    db_postgres::insert_section_pg(&pool, 1, 1000)
+        .await
+        .unwrap();
+    db_postgres::insert_segment_with_id_pg(&pool, 5, 1000, 1, b"audio", 1, 480_000)
+        .await
+        .unwrap();
+
+    for playlist in ["opus-playlist.m3u8", "playlist.m3u8"] {
+        let url = format!("{show_url}/{playlist}");
+
+        let missing = reqwest::get(format!("{url}?start_id=1&end_id=4"))
+            .await
+            .unwrap();
+        assert_eq!(missing.status(), 404, "{playlist}");
+
+        let partial = reqwest::get(format!("{url}?start_id=1&end_id=5"))
+            .await
+            .unwrap();
+        assert_eq!(partial.status(), 200, "{playlist}");
+        let body = partial.text().await.unwrap();
+        assert_eq!(body.matches("#EXTINF").count(), 1, "{playlist}: {body}");
+        assert!(body.contains("-segment/5."), "{playlist}: {body}");
+    }
 
     pool.close().await;
     drop_test_database(&postgres_url, &password, show_name).await;
