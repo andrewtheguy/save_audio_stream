@@ -13,8 +13,10 @@
 # It builds a release tag and nothing else, from the source archive GitHub serves for that
 # tag: neither an unreleased commit nor anything in this checkout reaches the image, except
 # packaging/full-image/builder.sh, which is this checkout's because a tag holds whatever
-# script it was cut with. Nothing is built in a workflow: a public repository's artifacts
-# are public, and the encoder's archives are not (see fdk-aac-prebuilt).
+# script it was cut with. That script and the tag's own packaging/Dockerfile have to agree on
+# the build context, so a tag up to v0.3.7 needs a checkout from its own time. Nothing is
+# built in a workflow: a public repository's artifacts are public, and the encoder's archives
+# are not (see fdk-aac-prebuilt).
 #
 # Each architecture is compiled on a machine of that architecture, in podman containers, by
 # builder.sh — shipped there and run by the sibling `devtools` checkout's unix remote driver
@@ -80,7 +82,8 @@ curl -fsSL -o "$work/source.tar.gz" "${github}/archive/refs/tags/${tag}.tar.gz" 
 commit="$(git get-tar-commit-id < <(gzip -dc "$work/source.tar.gz"))"
 tar -xzf "$work/source.tar.gz" -C "$stage/source" --strip-components=1
 
-version="$(cd "$stage/source" && python3 packaging/release_version.py)"
+version="$(cargo pkgid --manifest-path "$stage/source/Cargo.toml")"
+version="${version##*[#@]}"
 [ "v${version}" = "$tag" ] \
   || { echo "${tag} holds save_audio_stream ${version}; a release tag is v<its version>" >&2; exit 1; }
 grep -q '^aac = ' "$stage/source/Cargo.toml" \

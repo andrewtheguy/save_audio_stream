@@ -29,9 +29,7 @@ export function NowPlayingSection({
   if (!activeSession) {
     return (
       <div className="now-playing-section">
-        <div className="now-playing-placeholder">
-          Select a session to play
-        </div>
+        <div className="now-playing-placeholder">Select a session to play</div>
       </div>
     );
   }
@@ -55,11 +53,7 @@ export function NowPlayingSection({
         >
           Go to Session
         </button>
-        <button
-          className="show-hls-btn"
-          onClick={() => setShowHlsModal(true)}
-          title="Show HLS URL"
-        >
+        <button className="show-hls-btn" onClick={() => setShowHlsModal(true)} title="Show HLS URL">
           HLS URL
         </button>
       </div>

@@ -1,12 +1,12 @@
 //! Build the frontend into Cargo's `OUT_DIR`, where `src/web.rs` compiles it into
 //! the binary.
 //!
-//! Two ways the bundle gets there. By default `bun run build` runs here, writing
-//! straight into `OUT_DIR/frontend-dist` — generated files are outputs of this
-//! script, not inputs, so nothing lands in the checkout. Release CI instead builds
-//! the bundle once, in its own job, and points `SAVE_AUDIO_STREAM_PREBUILT_FRONTEND`
-//! at the downloaded directory so every target embeds the same bytes without bun
-//! on the runner. Either way the build refuses to finish without an `index.html`:
+//! Two ways the bundle gets there. By default `bun run build` runs here (after a
+//! frozen `bun install`), writing straight into `OUT_DIR/frontend-dist` —
+//! generated files are outputs of this script, not inputs, so the bundle never
+//! lands in the checkout. Release CI instead builds the bundle once, in its own
+//! job, and points `SAVE_AUDIO_STREAM_PREBUILT_FRONTEND` at the downloaded
+//! directory so every target embeds the same bytes without bun on the runner. Either way the build refuses to finish without an `index.html`:
 //! a binary with no web UI is a build failure, not a start-up warning.
 
 use std::env;
@@ -19,7 +19,7 @@ use anyhow::{Context, Result, bail, ensure};
 const PREBUILT_FRONTEND: &str = "SAVE_AUDIO_STREAM_PREBUILT_FRONTEND";
 
 fn main() -> Result<()> {
-    println!("cargo:rerun-if-env-changed={PREBUILT_FRONTEND}");
+    println!("cargo::rerun-if-env-changed={PREBUILT_FRONTEND}");
 
     // Absolute, from CARGO_MANIFEST_DIR: a build script's working directory is
     // Cargo's business, not something to hang a relative path on.
@@ -40,7 +40,7 @@ fn main() -> Result<()> {
         } else {
             root.join(prebuilt)
         };
-        println!("cargo:rerun-if-changed={}", prebuilt.display());
+        println!("cargo::rerun-if-changed={}", prebuilt.display());
         replace_dir(&prebuilt, &output).with_context(|| {
             format!(
                 "failed to stage the prebuilt frontend from {}",
@@ -71,12 +71,26 @@ fn build_frontend(root: &Path, output: &Path) -> Result<()> {
         "frontend/package.json",
         "frontend/bun.lock",
         "frontend/tsconfig.json",
+        "frontend/tsconfig.app.json",
+        "frontend/tsconfig.node.json",
         "frontend/vite.config.ts",
     ] {
-        println!("cargo:rerun-if-changed={path}");
+        println!("cargo::rerun-if-changed={path}");
     }
 
     let frontend_dir = root.join("frontend");
+    // Every run, not only when node_modules is missing: this script reruns when
+    // bun.lock changes, and must not build against stale packages. A frozen
+    // install that is already in sync is a quick no-op.
+    let status = Command::new("bun")
+        .args(["install", "--frozen-lockfile"])
+        .current_dir(&frontend_dir)
+        .status()
+        .context("failed to run `bun install` for the frontend — install Bun: https://bun.sh")?;
+    ensure!(
+        status.success(),
+        "`bun install --frozen-lockfile` for the frontend failed"
+    );
     let status = Command::new("bun")
         .args(["run", "build"])
         .current_dir(&frontend_dir)

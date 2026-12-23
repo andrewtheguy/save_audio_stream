@@ -36,10 +36,7 @@ export function SessionCard({
   const [showHlsModal, setShowHlsModal] = useState(false);
 
   return (
-    <div
-      key={session.section_id}
-      className={`session-card ${isActive ? "active" : ""}`}
-    >
+    <div key={session.section_id} className={`session-card ${isActive ? "active" : ""}`}>
       <div className="session-header">
         <span className="session-time">
           {formatDateWithTimeRange(session.timestamp_ms, endTimestampMs)}
@@ -47,9 +44,7 @@ export function SessionCard({
         <span className="session-duration">
           Duration: {formatDuration(session.duration_ms / 1000)}
         </span>
-        <span className="session-position">
-          Position: {formatPosition(savedPosition)}
-        </span>
+        <span className="session-position">Position: {formatPosition(savedPosition)}</span>
         <div className="session-actions">
           <button
             className="show-hls-btn"

@@ -1,5 +1,6 @@
-import React, { useEffect, useRef, useState, useMemo } from "react";
 import Hls from "hls.js";
+import type React from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 interface AudioPlayerProps {
   format: string;
@@ -16,7 +17,7 @@ interface AudioPlayerProps {
 type TimeMode = "relative" | "absolute" | "hour";
 
 function formatTime(seconds: number): string {
-  if (!isFinite(seconds)) return "--:--";
+  if (!Number.isFinite(seconds)) return "--:--";
   const hours = Math.floor(seconds / 3600);
   const minutes = Math.floor((seconds % 3600) / 60);
   const secs = Math.floor(seconds % 60);
@@ -27,34 +28,29 @@ function formatTime(seconds: number): string {
   return `${minutes}:${secs.toString().padStart(2, "0")}`;
 }
 
-function formatAbsoluteTime(timestampMs: number, offsetSeconds: number): string {
-  if (!isFinite(offsetSeconds)) return "--:--:--";
-  const absoluteTime = new Date(timestampMs + offsetSeconds * 1000);
-  return `${absoluteTime.toLocaleDateString()}, ${absoluteTime.toLocaleTimeString()}`;
-}
-
 function formatAbsoluteTimeOnly(timestampMs: number, offsetSeconds: number): string {
-  if (!isFinite(offsetSeconds)) return "--:--:--";
+  if (!Number.isFinite(offsetSeconds)) return "--:--:--";
   const absoluteTime = new Date(timestampMs + offsetSeconds * 1000);
   return absoluteTime.toLocaleTimeString();
 }
 
-// Format seconds within an hour as MM:SS.ss
-function formatHourTime(secondsInHour: number): string {
-  if (!isFinite(secondsInHour)) return "--:--.--";
-  const minutes = Math.floor(secondsInHour / 60);
-  const secs = secondsInHour % 60;
-  return `${minutes.toString().padStart(2, "0")}:${secs.toFixed(2).padStart(5, "0")}`;
-}
-
 // Format timestamp as time only for hour view markers
 function formatTimestampTimeOnly(timestampMs: number): string {
-  if (!isFinite(timestampMs)) return "--:--:--";
+  if (!Number.isFinite(timestampMs)) return "--:--:--";
   const date = new Date(timestampMs);
   return date.toLocaleTimeString();
 }
 
-export function AudioPlayer({ format, startId, endId, sessionTimestamp, dbUniqueId, sectionId, initialTime, showName }: AudioPlayerProps) {
+export function AudioPlayer({
+  format,
+  startId,
+  endId,
+  sessionTimestamp,
+  dbUniqueId,
+  sectionId,
+  initialTime,
+  showName,
+}: AudioPlayerProps) {
   const audioRef = useRef<HTMLAudioElement>(null);
   const hlsRef = useRef<Hls | null>(null);
   const saveTimerRef = useRef<number | null>(null);
@@ -136,7 +132,11 @@ export function AudioPlayer({ format, startId, endId, sessionTimestamp, dbUnique
       hourStartOffset,
       availableStartInHour,
       availableEndInHour,
-      currentTimeInHour: isPlaybackInSelectedHour ? currentTimeInHour : (selectedHourIndex < currentHourIndex ? availableEndInHour : availableStartInHour),
+      currentTimeInHour: isPlaybackInSelectedHour
+        ? currentTimeInHour
+        : selectedHourIndex < currentHourIndex
+          ? availableEndInHour
+          : availableStartInHour,
       isPlaybackInSelectedHour,
       HOUR_SECONDS,
       sessionStartInHour,
@@ -155,7 +155,7 @@ export function AudioPlayer({ format, startId, endId, sessionTimestamp, dbUnique
   useEffect(() => {
     if (!hourInitializedRef.current && duration > 0) {
       // Use initialTime if provided, otherwise use currentTime
-      const targetTime = (initialTime !== undefined && currentTime === 0) ? initialTime : currentTime;
+      const targetTime = initialTime !== undefined && currentTime === 0 ? initialTime : currentTime;
 
       // Calculate which hour the target position is in
       const HOUR_SECONDS = 3600;
@@ -211,12 +211,17 @@ export function AudioPlayer({ format, startId, endId, sessionTimestamp, dbUnique
           const maxRetries = 5;
 
           // Retry for network errors or media errors (both can be temporary)
-          if (data.type === Hls.ErrorTypes.NETWORK_ERROR || data.type === Hls.ErrorTypes.MEDIA_ERROR) {
+          if (
+            data.type === Hls.ErrorTypes.NETWORK_ERROR ||
+            data.type === Hls.ErrorTypes.MEDIA_ERROR
+          ) {
             retryCountRef.current += 1;
 
             if (retryCountRef.current <= maxRetries) {
-              const retryDelay = Math.min(1000 * Math.pow(2, retryCountRef.current - 1), 10000);
-              console.log(`HLS error (${data.type}), retrying in ${retryDelay}ms (attempt ${retryCountRef.current}/${maxRetries})`);
+              const retryDelay = Math.min(1000 * 2 ** (retryCountRef.current - 1), 10000);
+              console.log(
+                `HLS error (${data.type}), retrying in ${retryDelay}ms (attempt ${retryCountRef.current}/${maxRetries})`,
+              );
               setError(`Connection error, retrying... (${retryCountRef.current}/${maxRetries})`);
 
               setTimeout(() => {
@@ -251,7 +256,9 @@ export function AudioPlayer({ format, startId, endId, sessionTimestamp, dbUnique
 
         // Restore position: prioritize saved position (from reload) over initialTime (from mount)
         if (savedPositionRef.current !== null && audioRef.current) {
-          console.log(`Restoring position after reload: ${savedPositionRef.current}, wasPlaying: ${wasPlayingRef.current}`);
+          console.log(
+            `Restoring position after reload: ${savedPositionRef.current}, wasPlaying: ${wasPlayingRef.current}`,
+          );
           audioRef.current.currentTime = savedPositionRef.current;
 
           // Restore play state
@@ -279,7 +286,9 @@ export function AudioPlayer({ format, startId, endId, sessionTimestamp, dbUnique
 
         // Restore position: prioritize saved position (from reload) over initialTime (from mount)
         if (savedPositionRef.current !== null) {
-          console.log(`Restoring position after reload (Safari): ${savedPositionRef.current}, wasPlaying: ${wasPlayingRef.current}`);
+          console.log(
+            `Restoring position after reload (Safari): ${savedPositionRef.current}, wasPlaying: ${wasPlayingRef.current}`,
+          );
           audioRef.current.currentTime = savedPositionRef.current;
 
           // Restore play state
@@ -310,7 +319,9 @@ export function AudioPlayer({ format, startId, endId, sessionTimestamp, dbUnique
       if (audioRef.current && audioRef.current.currentTime > 0) {
         savedPositionRef.current = audioRef.current.currentTime;
         wasPlayingRef.current = !audioRef.current.paused;
-        console.log(`Cleanup: saving position ${savedPositionRef.current}, wasPlaying: ${wasPlayingRef.current}`);
+        console.log(
+          `Cleanup: saving position ${savedPositionRef.current}, wasPlaying: ${wasPlayingRef.current}`,
+        );
       }
 
       if (hlsRef.current) {
@@ -492,7 +503,9 @@ export function AudioPlayer({ format, startId, endId, sessionTimestamp, dbUnique
     // Convert hour position to audio currentTime
     // For first hour: audioTime = timeInHour - sessionStartInHour
     // For other hours: audioTime = hourStartOffset + timeInHour
-    const audioTime = hourViewData.hourStartOffset + (timeInHour - (hourViewData.hourStartOffset === 0 ? hourViewData.sessionStartInHour : 0));
+    const audioTime =
+      hourViewData.hourStartOffset +
+      (timeInHour - (hourViewData.hourStartOffset === 0 ? hourViewData.sessionStartInHour : 0));
     const clampedTime = Math.max(0, Math.min(audioTime, duration));
     audioRef.current.currentTime = clampedTime;
     setCurrentTime(clampedTime);
@@ -506,14 +519,23 @@ export function AudioPlayer({ format, startId, endId, sessionTimestamp, dbUnique
 
     // Only auto-switch if we were previously in range (thumb was visible)
     // and playback just moved to a different hour
-    if (prevHourIndexRef.current === selectedHourIndex &&
-        hourViewData.currentHourIndex !== selectedHourIndex &&
-        hourViewData.currentHourIndex >= 0 &&
-        hourViewData.currentHourIndex < hourViewData.totalHours) {
+    if (
+      prevHourIndexRef.current === selectedHourIndex &&
+      hourViewData.currentHourIndex !== selectedHourIndex &&
+      hourViewData.currentHourIndex >= 0 &&
+      hourViewData.currentHourIndex < hourViewData.totalHours
+    ) {
       setSelectedHourIndex(hourViewData.currentHourIndex);
     }
     prevHourIndexRef.current = hourViewData.currentHourIndex;
-  }, [currentTime, timeMode, isPlaying, selectedHourIndex, hourViewData.currentHourIndex, hourViewData.totalHours]);
+  }, [
+    currentTime,
+    timeMode,
+    isPlaying,
+    selectedHourIndex,
+    hourViewData.currentHourIndex,
+    hourViewData.totalHours,
+  ]);
 
   return (
     <div className="audio-player-container">
@@ -524,8 +546,12 @@ export function AudioPlayer({ format, startId, endId, sessionTimestamp, dbUnique
       {/* Progress section at top */}
       <div className="progress-section">
         <div className="current-time-display">
-          <div className="current-date">{new Date(sessionTimestamp + currentTime * 1000).toLocaleDateString()}</div>
-          <div className="current-time">{new Date(sessionTimestamp + currentTime * 1000).toLocaleTimeString()}</div>
+          <div className="current-date">
+            {new Date(sessionTimestamp + currentTime * 1000).toLocaleDateString()}
+          </div>
+          <div className="current-time">
+            {new Date(sessionTimestamp + currentTime * 1000).toLocaleTimeString()}
+          </div>
           {timeMode === "relative" && (
             <div className="relative-time-indicator">{formatTime(currentTime)} from start</div>
           )}
@@ -545,14 +571,21 @@ export function AudioPlayer({ format, startId, endId, sessionTimestamp, dbUnique
             <div className="hour-slider-container">
               <input
                 type="range"
-                className={`progress-bar ${!hourViewData.isPlaybackInSelectedHour ? 'out-of-range' : ''}`}
+                className={`progress-bar ${!hourViewData.isPlaybackInSelectedHour ? "out-of-range" : ""}`}
                 min={hourViewData.availableStartInHour}
                 max={hourViewData.availableEndInHour}
-                value={hourViewData.isPlaybackInSelectedHour
-                  ? Math.max(hourViewData.availableStartInHour, Math.min(hourViewData.currentTimeInHour, hourViewData.availableEndInHour))
-                  : hourViewData.availableStartInHour}
+                value={
+                  hourViewData.isPlaybackInSelectedHour
+                    ? Math.max(
+                        hourViewData.availableStartInHour,
+                        Math.min(hourViewData.currentTimeInHour, hourViewData.availableEndInHour),
+                      )
+                    : hourViewData.availableStartInHour
+                }
                 onChange={handleHourSeek}
-                disabled={!duration || hourViewData.availableEndInHour <= hourViewData.availableStartInHour}
+                disabled={
+                  !duration || hourViewData.availableEndInHour <= hourViewData.availableStartInHour
+                }
               />
               <div className="slider-ticks with-quarters">
                 <span className="tick"></span>
@@ -562,11 +595,33 @@ export function AudioPlayer({ format, startId, endId, sessionTimestamp, dbUnique
                 <span className="tick"></span>
               </div>
               <div className="time-markers">
-                <span className="time-marker">{formatTimestampTimeOnly(hourViewData.availableStartTimestamp)}</span>
-                <span className="time-marker">{formatTimestampTimeOnly(hourViewData.availableStartTimestamp + (hourViewData.availableEndTimestamp - hourViewData.availableStartTimestamp) * 0.25)}</span>
-                <span className="time-marker">{formatTimestampTimeOnly(hourViewData.availableStartTimestamp + (hourViewData.availableEndTimestamp - hourViewData.availableStartTimestamp) * 0.5)}</span>
-                <span className="time-marker">{formatTimestampTimeOnly(hourViewData.availableStartTimestamp + (hourViewData.availableEndTimestamp - hourViewData.availableStartTimestamp) * 0.75)}</span>
-                <span className="time-marker">{formatTimestampTimeOnly(hourViewData.availableEndTimestamp)}</span>
+                <span className="time-marker">
+                  {formatTimestampTimeOnly(hourViewData.availableStartTimestamp)}
+                </span>
+                <span className="time-marker">
+                  {formatTimestampTimeOnly(
+                    hourViewData.availableStartTimestamp +
+                      (hourViewData.availableEndTimestamp - hourViewData.availableStartTimestamp) *
+                        0.25,
+                  )}
+                </span>
+                <span className="time-marker">
+                  {formatTimestampTimeOnly(
+                    hourViewData.availableStartTimestamp +
+                      (hourViewData.availableEndTimestamp - hourViewData.availableStartTimestamp) *
+                        0.5,
+                  )}
+                </span>
+                <span className="time-marker">
+                  {formatTimestampTimeOnly(
+                    hourViewData.availableStartTimestamp +
+                      (hourViewData.availableEndTimestamp - hourViewData.availableStartTimestamp) *
+                        0.75,
+                  )}
+                </span>
+                <span className="time-marker">
+                  {formatTimestampTimeOnly(hourViewData.availableEndTimestamp)}
+                </span>
               </div>
             </div>
             <button
@@ -590,7 +645,7 @@ export function AudioPlayer({ format, startId, endId, sessionTimestamp, dbUnique
               onChange={handleSeek}
               disabled={!duration}
             />
-            <div className={`slider-ticks ${duration >= 120 ? 'with-quarters' : ''}`}>
+            <div className={`slider-ticks ${duration >= 120 ? "with-quarters" : ""}`}>
               <span className="tick"></span>
               {duration >= 120 && (
                 <>
@@ -656,7 +711,13 @@ export function AudioPlayer({ format, startId, endId, sessionTimestamp, dbUnique
           <button
             className="time-mode-toggle"
             onClick={cycleTimeMode}
-            title={timeMode === "hour" ? "Switch to absolute time" : timeMode === "absolute" ? "Switch to relative time" : "Switch to hour view"}
+            title={
+              timeMode === "hour"
+                ? "Switch to absolute time"
+                : timeMode === "absolute"
+                  ? "Switch to relative time"
+                  : "Switch to hour view"
+            }
             aria-label="Toggle time mode"
           >
             {timeMode === "hour" ? "⏰" : timeMode === "absolute" ? "⏱" : "⏲"}

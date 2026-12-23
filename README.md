@@ -62,54 +62,22 @@ This tool is designed for scenarios where you need to:
 curl -fsSL https://raw.githubusercontent.com/andrewtheguy/save_audio_stream/main/install.sh | bash
 ```
 
-Downloads the release tarball for your platform, verifies its SHA-256 against
-the digest GitHub published, and installs to `/opt/save_audio_stream` with a
-launcher at `/usr/local/bin/save_audio_stream`. `PREFIX` and `BINDIR` override
-both. Upgrades are the same command; rollback is one symlink flip. See
-[`packaging/README.md`](packaging/README.md) for the layout, the upgrade model
-and the one caveat that matters (rollback restores the binary, not the data).
+Downloads the release binary for your platform (Linux x86_64 and arm64, macOS
+arm64), verifies its SHA-256 against the digest GitHub published, and puts it in
+`~/.local/bin`; `BINDIR` overrides that. Upgrading is the same command, and
+`bash -s -- <tag>` in place of `bash` installs a particular release. To
+uninstall, delete the binary.
 
-### Linux / macOS, without the install script
-
-The release asset is a plain tarball and the install script ships *inside* it,
-so nothing forces you to run it. Extract it wherever you like and run the binary
-in place:
-
-```bash
-tar -xzf save_audio_stream-<version>-linux-x86_64.tar.gz   # or -macos-arm64
-cd save_audio_stream-<version>
-./bin/save_audio_stream record
-```
-
-The web UI works with no further setup — it is compiled into the binary, so
-there is nothing beside it to find. Config and recordings fall back to your
-per-user directories
-(`~/.config/save_audio_stream/`, `~/.local/share/save_audio_stream/recordings`),
-because the versioned `/opt` layout is detected by shape and an extracted
-tarball deliberately does not match it. Config templates are in
-`share/doc/save_audio_stream/`.
-
-To keep everything inside the extracted directory instead — a portable install
-that touches nothing else:
-
-```bash
-export SAVE_AUDIO_STREAM_CONFIG_DIR="$PWD/etc"
-export SAVE_AUDIO_STREAM_DATA_DIR="$PWD/data"
-mkdir -p etc data/recordings
-cp share/doc/save_audio_stream/record.toml.example etc/record.toml
-```
-
-What you give up versus `install.sh` is the versioned layout: no `current`
-symlink, so no atomic upgrade and no one-symlink rollback, and no launcher on
-PATH. Upgrading is extracting the next tarball yourself.
+The binary is one self-contained file with the web UI compiled in, so you can
+also download it from the
+[releases page](https://github.com/andrewtheguy/save_audio_stream/releases),
+`chmod +x` it and run it from anywhere.
 
 ### Windows
 
-Download `save_audio_stream-<version>-windows-x86_64-setup.exe` from the
+Download `save_audio_stream-windows-x86_64.exe` from the
 [releases page](https://github.com/andrewtheguy/save_audio_stream/releases) and
-run it. It installs to `C:\Program Files\save_audio_stream`, puts configuration
-and recordings under `C:\ProgramData\save_audio_stream`, and can add the program
-to your PATH. Run it from a command prompt — it registers no service.
+run it from a command prompt. It registers no service.
 
 ### Docker
 
@@ -122,27 +90,29 @@ docker run -p 17000:17000 \
 
 ### Where things live
 
-| | Linux/macOS (installed) | Windows | Checkout |
-| --- | --- | --- | --- |
-| Config | `/opt/save_audio_stream/etc/` | `C:\ProgramData\save_audio_stream\etc\` | `~/.config/save_audio_stream/` |
-| Recordings | `/opt/save_audio_stream/data/recordings/` | `C:\ProgramData\save_audio_stream\data\recordings\` | `~/.local/share/save_audio_stream/recordings/` |
+| | Config | Recordings |
+| --- | --- | --- |
+| Linux | `~/.config/save_audio_stream/` | `~/.local/share/save_audio_stream/recordings/` |
+| macOS | `~/Library/Application Support/save_audio_stream/` | `~/Library/Application Support/save_audio_stream/recordings/` |
+| Windows | `C:\ProgramData\save_audio_stream\etc\` | `C:\ProgramData\save_audio_stream\data\recordings\` |
+| Container | `/opt/save_audio_stream/etc/` | `/opt/save_audio_stream/data/recordings/` |
 
-Both are resolved from the running binary's own path (`src/paths.rs`), and
-each can be overridden with `SAVE_AUDIO_STREAM_CONFIG_DIR` and
-`SAVE_AUDIO_STREAM_DATA_DIR`. The web UI is compiled into the binary and has no
-location of its own. A config file's
-own `output_dir` still wins over the recordings default; `-c` still wins over
-the config path.
+`SAVE_AUDIO_STREAM_CONFIG_DIR` and `SAVE_AUDIO_STREAM_DATA_DIR` override the
+config directory and the parent of `recordings/` (`src/paths.rs`); the container
+image sets both. A config file's own `output_dir` still wins over the recordings
+default, and `-c` over the config path.
 
-> **A custom `output_dir` must stay outside `<prefix>/versions/`.** Nothing
-> stops you pointing it at `/opt/save_audio_stream/versions/<version>/...`, and
-> `install.sh` will delete it without asking: the upgrade prunes everything under
-> `versions/` except the active and previous version, so recordings put there
-> vanish on the second upgrade after they were written. `<prefix>/data` and
-> `<prefix>/etc` are siblings of `versions/` precisely so the prune cannot reach
-> them — a custom path outside the prefix entirely (`/srv/recordings`, a mounted
-> volume) is equally safe. Wherever you point it, it is yours to back up:
-> nothing under `<prefix>` is backed up by the installer either.
+Create the config directory yourself and start from the templates in
+[`packaging/etc/`](packaging/etc/). Keep `credentials.toml` private
+(`chmod 600`).
+
+### Going back to an older release
+
+Installing an older release restores the binary, not the data. This project
+keeps no SQLite migration path, so releases with a different
+`EXPECTED_DB_VERSION` (`src/constants.rs`) cannot open each other's recording
+databases; back them up before crossing such a change. PostgreSQL (receiver
+mode) is unaffected: it is the one store this project treats as long-lived.
 
 ## Building from source
 
@@ -161,7 +131,7 @@ The x86_64 binary runs on any x86-64: libopus-prebuilt has no floor above the ba
 
 #### Recording AAC
 
-The AAC encoder is behind the `aac` cargo feature, which is off by default and in no release artifact — tarball, installer or container image. The encoder is Fraunhofer FDK AAC, linked from [fdk-aac-prebuilt](https://github.com/andrewtheguy/fdk-aac-prebuilt), and the Fraunhofer terms are not OSI-approved and grant no patent rights — see [its LICENSE](https://github.com/andrewtheguy/fdk-aac-prebuilt/blob/main/LICENSE). AAC patent licensing is the responsibility of whoever builds with the feature:
+The AAC encoder is behind the `aac` cargo feature, which is off by default and in no release artifact, neither the binaries nor the container image. The encoder is Fraunhofer FDK AAC, linked from [fdk-aac-prebuilt](https://github.com/andrewtheguy/fdk-aac-prebuilt), and the Fraunhofer terms are not OSI-approved and grant no patent rights — see [its LICENSE](https://github.com/andrewtheguy/fdk-aac-prebuilt/blob/main/LICENSE). AAC patent licensing is the responsibility of whoever builds with the feature:
 
 ```bash
 cargo build --release --features aac
@@ -174,24 +144,25 @@ A build without it refuses to start a session with `audio_format = "aac"`. Servi
 ### Build
 
 ```bash
-cd frontend && bun install --frozen-lockfile && cd ..
 cargo run -- inspect path/to/show.sqlite
 ```
 
-`cargo run` is the entry point. `build.rs` runs `bun run build` for you, writing
-the bundle into Cargo's private `OUT_DIR`, and `src/web.rs` compiles every file
-in it into the binary — in debug and release alike, so there is one serving path
-and the binary is one file with no web root beside it. The frontend sources are
-declared as Cargo inputs, so editing the frontend rebuilds the bundle on the
-next `cargo` invocation, and the build fails outright if the bundle has no
-`index.html`. The same commands work on macOS, Linux and Windows (PowerShell);
-`cargo build --release` puts the binary at `target/release/save_audio_stream`.
+`cargo run` is the entry point. `build.rs` runs `bun install --frozen-lockfile`
+and `bun run build` for you, writing the bundle into Cargo's private `OUT_DIR`,
+and `src/web.rs` compiles every file in it into the binary — in debug and
+release alike, so there is one serving path and the binary is one file with no
+web root beside it. The frontend sources are declared as Cargo inputs, so
+editing the frontend rebuilds the bundle on the next `cargo` invocation, and the
+build fails outright if the bundle has no `index.html`. The same commands work
+on macOS, Linux and Windows (PowerShell); `cargo build --release` puts the
+binary at `target/release/save_audio_stream`.
 
 To build the frontend somewhere bun is not installed, build it once elsewhere
 and hand the directory to `build.rs`, which stages it instead of running bun.
 This is what release CI does, so every platform's binary embeds the same bytes:
 
 ```bash
+bun install --cwd frontend --frozen-lockfile
 bun run --cwd frontend build
 SAVE_AUDIO_STREAM_PREBUILT_FRONTEND=frontend/dist cargo build --release
 ```
@@ -200,10 +171,8 @@ SAVE_AUDIO_STREAM_PREBUILT_FRONTEND=frontend/dist cargo build --release
 script rather than to bun, so `bun run build --cwd frontend` fails with
 `Script not found "build"`.
 
-For frontend work, `bun run --cwd frontend dev` gives HMR on port 5173 and
-proxies `/api` to `VITE_API_PORT` (default 16000).
-
-To build a release tarball locally, `bash packaging/build-tarball.sh`.
+For hot reload and the checks to run on a change, see
+[Development](#development).
 
 Note: windows file locking is not tested yet.
 
@@ -211,24 +180,25 @@ Note: windows file locking is not tested yet.
 
 **On your recording server (stable connection):**
 
-1. Edit `/opt/save_audio_stream/etc/record.toml` (seeded by the installer from
-   [`packaging/etc/record.toml.example`](packaging/etc/record.toml.example))
+1. Write a `record.toml`, starting from
+   [`packaging/etc/record.toml.example`](packaging/etc/record.toml.example)
 2. Start recording:
    ```bash
-   ./save_audio_stream record -c record.toml
+   save_audio_stream record -c record.toml
    ```
 
 **On your receiver server (can be offline, syncs when available):**
 
 Prerequisites: PostgreSQL server running locally or accessible remotely.
 
-1. Add your PostgreSQL password to `/opt/save_audio_stream/etc/credentials.toml`
+1. Add your PostgreSQL password to `credentials.toml` in the
+   [config directory](#where-things-live)
    (see [`packaging/etc/credentials.toml.example`](packaging/etc/credentials.toml.example))
-2. Edit `/opt/save_audio_stream/etc/receiver.toml`
+2. Write a `receiver.toml`
    (see [`packaging/etc/receiver.toml.example`](packaging/etc/receiver.toml.example))
 3. Start receiver:
    ```bash
-   ./save_audio_stream receiver --config receiver.toml
+   save_audio_stream receiver --config receiver.toml
    ```
 
 The receiver creates PostgreSQL databases named `save_audio_{prefix}_{show_name}` for each synced show (default prefix is `show`, e.g., `save_audio_show_myradio`).
@@ -659,52 +629,6 @@ curl "http://localhost:16000/api/session/1737550800000000/estimate_segment?times
 }
 ```
 
-### Development Workflow
-
-The server has two modes with different asset serving strategies:
-
-#### Debug Mode (Development)
-
-Run the Vite dev server and Axum server in separate terminals:
-
-```bash
-# Terminal 1: Install deps and start Vite dev server (proxies /api/ to backend)
-cd frontend && bun install && bun run dev
-
-# Terminal 2: Run the Axum server
-cargo run -- inspect database.sqlite -p 16000
-```
-
-Visit `http://localhost:5173` to access the web UI. The Vite dev server serves frontend assets with HMR and proxies `/api/` requests to the Rust backend. Set `VITE_API_PORT` to override the default backend port (16000).
-
-**Prerequisites for development:**
-- Bun installed (https://bun.sh)
-
-#### Release Mode (Production)
-
-Build and run the production server with embedded assets:
-
-```bash
-# Build release binary (automatically builds and embeds frontend)
-cargo build --release
-
-# Run the server
-./target/release/save_audio_stream inspect database.sqlite -p 16000
-```
-
-In release mode:
-- Frontend assets are automatically built via `bun run build` during cargo build
-- Assets are embedded into the binary with `rust-embed` (`src/web.rs`)
-- No separate dev server needed
-- Single binary deployment
-
-### Build Process
-
-The `build.rs` script automatically:
-1. Runs `bun run build` in the `frontend/` directory, writing the bundle to Cargo's `OUT_DIR` (or stages a prebuilt bundle from `SAVE_AUDIO_STREAM_PREBUILT_FRONTEND` instead)
-2. Fails the build if the bundle has no `index.html`
-3. `src/web.rs` embeds every file in the bundle at compile time and serves it with a content-hash `ETag`
-
 ### Example Usage
 
 **Start server on default port (16000):**
@@ -729,22 +653,53 @@ The web UI displays:
   - HLS URL: `/api/playlist.m3u8?start_id={min}&end_id={max}`
 - Current segment range from the database
 
+## Development
+
+`cargo run -- inspect database.sqlite` serves the whole app at
+`http://localhost:16000`, with the web UI compiled in as in a release. After a
+frontend change, rerun it and Cargo rebuilds the bundle.
+
+For hot reload while working on the frontend, leave that running and start the
+Vite dev server beside it:
+
+```bash
+bun run --cwd frontend dev
+```
+
+Open `http://localhost:5173`. Vite serves the frontend sources and proxies
+`/api` to the backend on port 16000; set `VITE_API_PORT` for another port.
+
+[bacon](https://github.com/Canop/bacon) (`cargo install bacon`) is optional: run
+`bacon` in the repository root to rebuild whenever a Rust file changes, or
+`bacon check` to only type-check.
+
+Checks, which CI (`.github/workflows/ci.yml`) runs too:
+
+```bash
+cargo fmt --all --check
+cargo clippy --all-targets -- -D warnings
+cargo test
+./scripts/run-sync-tests.sh      # sync against a real Postgres
+(cd frontend && bun run lint && bun run typecheck)
+```
+
+`run-sync-tests.sh` starts a throwaway Postgres container with podman or docker
+and removes it afterwards. To use a server of your own, set `TEST_POSTGRES_URL`
+(without a database name) and `TEST_POSTGRES_PASSWORD`; its user must be able to
+create databases.
+
 ## Releasing
 
-The `Release` GitHub Action takes no inputs — it reads the version from `Cargo.toml` and
-fails if the matching tag already exists. Bump the version yourself before running it.
+The `Release` GitHub Action reads the version from `Cargo.toml` and fails if the matching tag
+already exists. Bump the version yourself before running it.
 
 ### Creating a Release
 
-1. Bump the version in `Cargo.toml` and `Cargo.lock`:
+1. Edit `version` in `Cargo.toml`, then update `Cargo.lock`:
 
    ```bash
-   uv run scripts/bump_version.py 0.3.2   # or: python3 scripts/bump_version.py 0.3.2
+   cargo update --workspace
    ```
-
-   Needs only Python 3.11+ — the script has no third-party dependencies. It
-   refuses a version the release cannot ship before writing anything; see
-   [What counts as a releasable version](packaging/README.md#what-counts-as-a-releasable-version).
 
 2. Commit both files and push to `main`.
 3. Run the workflow, either from Actions → Release → Run workflow, or:
@@ -753,20 +708,21 @@ fails if the matching tag already exists. Bump the version yourself before runni
    gh workflow run release.yml --ref main
    ```
 
-The workflow opens a **draft** release, attaches every artifact to it, and publishes it last —
-which is when the `v{version}` tag comes into existence, so a failed build leaves no dangling
-tag behind. One release carries all four artifacts:
+   Its one input, `mac_runner`, picks the machine for the macOS build; use `macos-latest` when
+   the self-hosted one is down or the run is from another branch.
+
+The frontend is built once and embedded in every binary. Once all the builds have succeeded, the
+release and its `v{version}` tag are created with:
 
 | artifact | built on |
 |----------|----------|
-| `save_audio_stream-{version}-linux-x86_64.tar.gz` | ubuntu-24.04 |
-| `save_audio_stream-{version}-linux-arm64.tar.gz` | ubuntu-24.04-arm |
-| `save_audio_stream-{version}-macos-arm64.tar.gz` | macos-14 |
-| `save_audio_stream-{version}-windows-x86_64-setup.exe` | windows-latest (Inno Setup) |
+| `save_audio_stream-linux-x86_64` | ubuntu-24.04 |
+| `save_audio_stream-linux-arm64` | ubuntu-24.04-arm |
+| `save_audio_stream-macos-arm64` | macvm (self-hosted) or macos-latest |
+| `save_audio_stream-windows-x86_64.exe` | windows-latest |
 
-Multi-arch Docker images go to GHCR afterwards, built from the same tarball the release ships
-and smoke-tested before they are pushed. Runs from a branch other than `main` are marked as
-prereleases and are not tagged `latest`.
+The multi-arch image on GHCR wraps the same Linux binaries (`packaging/Dockerfile`). Runs from a
+branch other than `main` are marked as prereleases and are not tagged `latest`.
 
 **Prerequisites:** `gh` CLI must be installed and authenticated (`gh auth login`).
 

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { SessionInfo } from "./SessionCard";
 
@@ -152,14 +152,26 @@ export function HlsUrlModal({
         setEndId(b.estimated_segment_id);
       } catch (err) {
         if (myReq !== reqIdRef.current) return;
-        setRangeError(`Failed to estimate segments: ${err instanceof Error ? err.message : String(err)}`);
+        setRangeError(
+          `Failed to estimate segments: ${err instanceof Error ? err.message : String(err)}`,
+        );
       } finally {
         if (myReq === reqIdRef.current) setEstimating(false);
       }
     }, 300);
 
     return () => window.clearTimeout(handle);
-  }, [narrowOpen, startTime, endTime, sessionStartMs, sessionEndMs, basePath, session.section_id, session.start_id, session.end_id]);
+  }, [
+    narrowOpen,
+    startTime,
+    endTime,
+    sessionStartMs,
+    sessionEndMs,
+    basePath,
+    session.section_id,
+    session.start_id,
+    session.end_id,
+  ]);
 
   const titleText = formatDateWithTimeRange(sessionStartMs, sessionEndMs);
 

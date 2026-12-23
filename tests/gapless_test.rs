@@ -675,9 +675,9 @@ mod aac {
     use std::io::{Cursor, Read, Write};
 
     use fdk_aac::enc::{
-    AudioObjectType, BitRate as AacBitRate, ChannelMode, Encoder as AacEncoder, EncoderParams,
-    Transport,
-};
+        AudioObjectType, BitRate as AacBitRate, ChannelMode, Encoder as AacEncoder, EncoderParams,
+        Transport,
+    };
     use symphonia::core::audio::{AudioBufferRef, Signal};
     use symphonia::core::codecs::DecoderOptions;
     use symphonia::core::errors::Error as SymphoniaError;
@@ -705,8 +705,8 @@ mod aac {
             audio_object_type: AudioObjectType::Mpeg4LowComplexity,
         };
 
-        let mut encoder =
-            AacEncoder::new(params).map_err(|e| format!("Failed to create AAC encoder: {:?}", e))?;
+        let mut encoder = AacEncoder::new(params)
+            .map_err(|e| format!("Failed to create AAC encoder: {:?}", e))?;
         let mut encode_buffer = vec![0u8; 8192];
         let mut files_written = Vec::new();
         let mut segment_number = 0;
@@ -859,7 +859,9 @@ mod aac {
                             .collect()
                     }
                     _ => {
-                        return Err(format!("Unsupported audio buffer format in {}", filename).into());
+                        return Err(
+                            format!("Unsupported audio buffer format in {}", filename).into()
+                        );
                     }
                 };
 

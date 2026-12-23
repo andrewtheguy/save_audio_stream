@@ -1,5 +1,7 @@
 :root {
-  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, 'Open Sans', 'Helvetica Neue', sans-serif;
+  font-family:
+    -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Oxygen, Ubuntu, Cantarell, "Open Sans",
+    "Helvetica Neue", sans-serif;
   line-height: 1.6;
   color: #213547;
   background-color: #f5f5f5;
@@ -132,7 +134,7 @@ h2 {
 }
 
 .now-playing-section::after {
-  content: '';
+  content: "";
   position: absolute;
   bottom: -1.75rem;
   left: 0;
@@ -525,7 +527,7 @@ h2 {
 }
 
 .current-time-display {
-  font-family: 'Courier New', Courier, monospace;
+  font-family: "Courier New", Courier, monospace;
   text-align: center;
   margin-bottom: 0.5rem;
 }
@@ -580,7 +582,7 @@ h2 {
 }
 
 .time-marker {
-  font-family: 'Courier New', Courier, monospace;
+  font-family: "Courier New", Courier, monospace;
   font-size: 0.75rem;
   color: #6c757d;
   font-weight: 600;
@@ -796,7 +798,7 @@ h2 {
 }
 
 .time-display {
-  font-family: 'Courier New', Courier, monospace;
+  font-family: "Courier New", Courier, monospace;
   font-size: 0.9rem;
   color: #495057;
   min-width: 45px;
@@ -899,7 +901,7 @@ h2 {
 .manifest-link {
   color: #0066cc;
   text-decoration: none;
-  font-family: 'Courier New', Courier, monospace;
+  font-family: "Courier New", Courier, monospace;
   word-break: break-all;
   transition: color 0.2s ease;
 }
@@ -1150,7 +1152,9 @@ a.show-card {
   font-size: 0.95rem;
   color: #495057;
   background: #f8f9fa;
-  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+  transition:
+    border-color 0.2s ease,
+    box-shadow 0.2s ease;
 }
 
 .date-input:focus {

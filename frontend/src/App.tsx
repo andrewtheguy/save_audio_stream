@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
-import { Routes, Route, useParams, Link } from "react-router-dom";
-import { SessionCard, type SessionInfo } from "./components/SessionCard";
+import { Link, Route, Routes, useParams } from "react-router-dom";
+import { DateFilterControls } from "./components/DateFilterControls";
 import { NowPlayingSection } from "./components/NowPlayingSection";
 import { PaginationControls } from "./components/PaginationControls";
-import { DateFilterControls } from "./components/DateFilterControls";
+import { SessionCard, type SessionInfo } from "./components/SessionCard";
 import { useSessionNavigation } from "./hooks/useSessionNavigation";
 
 interface SessionsResponse {
@@ -40,11 +40,6 @@ function formatDuration(seconds: number): string {
   } else {
     return `${secs}s`;
   }
-}
-
-function formatTimestamp(timestampMs: number): string {
-  const date = new Date(timestampMs);
-  return date.toLocaleString();
 }
 
 function formatDateWithTimeRange(startMs: number, endMs: number): string {
@@ -111,13 +106,9 @@ function ShowsList({
         <h2>Available Shows</h2>
         <div className="new-data-banner-container">
           {syncStatus ? (
-            <div className="new-data-banner syncing">
-              Sync in progress...
-            </div>
+            <div className="new-data-banner syncing">Sync in progress...</div>
           ) : (
-            <div className="new-data-banner default">
-              Ready
-            </div>
+            <div className="new-data-banner default">Ready</div>
           )}
         </div>
         {shows.length === 0 ? (
@@ -178,7 +169,7 @@ function ShowDetail({
       const stored = localStorage.getItem(`${dbUniqueId}_position_${sectionId}`);
       if (stored) {
         const position = parseFloat(stored);
-        return isFinite(position) ? position : undefined;
+        return Number.isFinite(position) ? position : undefined;
       }
     } catch (err) {
       console.error("Failed to get saved position:", err);
@@ -244,7 +235,7 @@ function ShowDetail({
             if (lastSessionId) {
               const sectionId = parseInt(lastSessionId, 10);
               const foundSession = sessionsData.sessions.find(
-                (s: SessionInfo) => s.section_id === sectionId
+                (s: SessionInfo) => s.section_id === sectionId,
               );
               if (foundSession) {
                 setActiveSession(foundSession);
@@ -310,7 +301,7 @@ function ShowDetail({
       // Update activeSession with refreshed data (e.g., new end_id for pending sessions)
       if (activeSession) {
         const updatedSession = sessionsData.sessions.find(
-          (s: SessionInfo) => s.section_id === activeSession.section_id
+          (s: SessionInfo) => s.section_id === activeSession.section_id,
         );
         if (updatedSession) {
           setActiveSession(updatedSession);
@@ -324,7 +315,6 @@ function ShowDetail({
       setIsReloading(false);
     }
   };
-
 
   if (loading) {
     return (
@@ -340,7 +330,9 @@ function ShowDetail({
       <div id="app">
         <h1>Audio Stream Server</h1>
         <div className="error">{error}</div>
-        <Link to="/" className="back-btn">Back to Shows</Link>
+        <Link to="/" className="back-btn">
+          Back to Shows
+        </Link>
       </div>
     );
   }
@@ -367,8 +359,8 @@ function ShowDetail({
         <h1>
           <Link to="/" className="back-btn" title="Back to shows">
             &larr;
-          </Link>
-          {" "}{data.name}
+          </Link>{" "}
+          {data.name}
         </h1>
         <div className="header-buttons">
           <button
@@ -395,17 +387,13 @@ function ShowDetail({
         <h2>Recording Sessions</h2>
         <div className="new-data-banner-container">
           {syncStatus ? (
-            <div className="new-data-banner syncing">
-              Sync in progress...
-            </div>
+            <div className="new-data-banner syncing">Sync in progress...</div>
           ) : newDataAvailable ? (
             <div className="new-data-banner">
               New data available. Click "Reload Sessions" to refresh.
             </div>
           ) : (
-            <div className="new-data-banner default">
-              Up to date
-            </div>
+            <div className="new-data-banner default">Up to date</div>
           )}
         </div>
 
@@ -504,7 +492,7 @@ function InspectView() {
       const stored = localStorage.getItem(`${dbUniqueId}_position_${sectionId}`);
       if (stored) {
         const position = parseFloat(stored);
-        return isFinite(position) ? position : undefined;
+        return Number.isFinite(position) ? position : undefined;
       }
     } catch (err) {
       console.error("Failed to get saved position:", err);
@@ -535,7 +523,7 @@ function InspectView() {
             if (lastSessionId) {
               const sectionId = parseInt(lastSessionId, 10);
               const foundSession = sessionsData.sessions.find(
-                (s: SessionInfo) => s.section_id === sectionId
+                (s: SessionInfo) => s.section_id === sectionId,
               );
               if (foundSession) {
                 setActiveSession(foundSession);
@@ -568,7 +556,7 @@ function InspectView() {
       // Update activeSession with refreshed data (e.g., new end_id for pending sessions)
       if (activeSession) {
         const updatedSession = sessionsData.sessions.find(
-          (s: SessionInfo) => s.section_id === activeSession.section_id
+          (s: SessionInfo) => s.section_id === activeSession.section_id,
         );
         if (updatedSession) {
           setActiveSession(updatedSession);
@@ -702,6 +690,7 @@ function InspectView() {
 // Main App component with routing
 function App() {
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [mode, setMode] = useState<"inspect" | "receiver">("inspect");
 
   // Receiver mode state
@@ -792,6 +781,15 @@ function App() {
       <div id="app">
         <h1>Audio Stream Server</h1>
         <div className="loading">Loading...</div>
+      </div>
+    );
+  }
+
+  if (error) {
+    return (
+      <div id="app">
+        <h1>Audio Stream Server</h1>
+        <div className="error">{error}</div>
       </div>
     );
   }

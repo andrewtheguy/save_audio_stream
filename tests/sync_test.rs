@@ -305,13 +305,14 @@ async fn get_metadata_handler(
             .flatten();
 
     if let Some(is_recipient) = &is_recipient
-        && is_recipient == "true" {
-            return (
-                StatusCode::FORBIDDEN,
-                Json(serde_json::json!({"error": "Cannot sync from a recipient database"})),
-            )
-                .into_response();
-        }
+        && is_recipient == "true"
+    {
+        return (
+            StatusCode::FORBIDDEN,
+            Json(serde_json::json!({"error": "Cannot sync from a recipient database"})),
+        )
+            .into_response();
+    }
 
     // Fetch metadata
     let unique_id: String =
@@ -1808,7 +1809,11 @@ async fn test_lease_acquire_release_fencing_token() {
     let token = try_acquire_lease_pg(&pool, lease, "holder-a", duration_ms)
         .await
         .unwrap();
-    assert_eq!(token, Some(0), "first acquire should return fencing_token=0");
+    assert_eq!(
+        token,
+        Some(0),
+        "first acquire should return fencing_token=0"
+    );
 
     // 2. Renew by same holder succeeds, does not change token
     let renewed = renew_lease_pg(&pool, lease, "holder-a", duration_ms)
@@ -1845,7 +1850,11 @@ async fn test_lease_acquire_release_fencing_token() {
     let token = try_acquire_lease_pg(&pool, lease, "holder-c", duration_ms)
         .await
         .unwrap();
-    assert_eq!(token, Some(2), "third acquire should return fencing_token=2");
+    assert_eq!(
+        token,
+        Some(2),
+        "third acquire should return fencing_token=2"
+    );
 
     // Cleanup
     release_lease_pg(&pool, lease, "holder-c").await.unwrap();

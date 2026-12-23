@@ -1,20 +1,16 @@
 # Recording Configuration Example
 #
-# install.sh seeds this to <prefix>/etc/record.toml (default
-# /opt/save_audio_stream/etc/record.toml) and never overwrites it afterwards,
-# so edits here survive upgrades. Run with an explicit path via `-c` to use a
-# different one.
+# Save it as record.toml in the config directory (README, "Where things live"),
+# or pass its path with `-c`.
 
 config_type = 'record'
 
 # Global settings
 
 # Where recordings, their SQLite databases and their lock files go. Commented
-# out because the default is already the right answer on an installed system:
-# <prefix>/data/recordings — a sibling of versions/, so upgrades, pruning and
-# rollback never touch it. A relative path is resolved against the working
-# directory, which is rarely what a service wants.
-# output_dir = '/opt/save_audio_stream/data/recordings'
+# out because it has a default (README, "Where things live"). A relative path is
+# resolved against the working directory, which is rarely what a service wants.
+# output_dir = '/srv/recordings'
 
 api_port = 17000             # API server port (required for sync)
 

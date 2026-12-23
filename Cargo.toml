@@ -1,6 +1,6 @@
 [package]
 name = "save_audio_stream"
-version = "0.3.7"
+version = "0.4.1"
 edition = "2024"
 
 [features]
@@ -22,12 +22,9 @@ crossbeam-channel = "0.5"
 # The AAC encoder, behind the `aac` feature below and in no release artifact.
 fdk-aac = { package = "fdk-aac-prebuilt", git = "https://github.com/andrewtheguy/fdk-aac-prebuilt", tag = "v2.0.3-20260921040605-aea12ed", features = ["x86-64-v3"], optional = true }
 opus = { package = "opus-prebuilt", git = "https://github.com/andrewtheguy/libopus-prebuilt", tag = "v1.6.1-20260906161304-8dd83e8" }
-ogg = "0.9"
-hound = "3.5"
 sea-query = { version = "0.32", features = ["backend-sqlite", "backend-postgres"] }
 sqlx = { version = "0.8", features = ["runtime-tokio", "sqlite", "postgres"] }
 url = "2.5"
-uuid = { version = "1", features = ["v4"] }
 axum = "0.8"
 tokio = { version = "1", features = ["full"] }
 tokio-stream = "0.1"
@@ -40,7 +37,6 @@ log = "0.4"
 env_logger = "0.11"
 rand = "0.8"
 serde_json = "1"
-serde_bytes = "0.11"
 crc32fast = "1.4"
 dashmap = "5.5"
 base64 = "0.22"
@@ -57,3 +53,7 @@ rust-embed = { version = "8", features = ["debug-embed", "interpolate-folder-pat
 
 [build-dependencies]
 anyhow = "1"
+
+[dev-dependencies]
+hound = "3.5"
+ogg = "0.9"

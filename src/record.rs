@@ -911,10 +911,7 @@ fn run_connection_loop(
                                                     }
                                                 }
                                                 Err(e) => {
-                                                    eprintln!(
-                                                        "[{}] AAC encode error: {}",
-                                                        name, e
-                                                    );
+                                                    eprintln!("[{}] AAC encode error: {}", name, e);
                                                 }
                                             }
                                         }
