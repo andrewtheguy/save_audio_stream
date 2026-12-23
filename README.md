@@ -718,8 +718,8 @@ release and its `v{version}` tag are created with:
 
 | artifact | built on |
 |----------|----------|
-| `save_audio_stream-linux-x86_64` | ubuntu-24.04 |
-| `save_audio_stream-linux-arm64` | ubuntu-24.04-arm |
+| `save_audio_stream-linux-x86_64` | ubuntu-26.04 |
+| `save_audio_stream-linux-arm64` | ubuntu-26.04-arm |
 | `save_audio_stream-macos-arm64` | macvm (self-hosted) or macos-latest |
 | `save_audio_stream-windows-x86_64.exe` | windows-latest |
 

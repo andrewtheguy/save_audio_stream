@@ -3,9 +3,9 @@
 #
 #   docker build -f packaging/Dockerfile target/release
 #
-# The base has to be at least as new as the builder: the release binaries are
-# built on the ubuntu-24.04 runners (glibc 2.39), and trixie's 2.41 runs them
-# fine — a base with an *older* glibc would not.
+# The base's glibc has to be at least what the binary needs: the release binaries,
+# built on the ubuntu-26.04 runners, need 2.38, and trixie has 2.41. The release
+# workflow runs each image once before pushing it, which catches a mismatch.
 FROM debian:trixie-slim
 
 LABEL org.opencontainers.image.source=https://github.com/andrewtheguy/save_audio_stream

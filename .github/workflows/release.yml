@@ -84,10 +84,12 @@ jobs:
           # Pinned, not ubuntu-latest: these binaries set the glibc floor for
           # both the downloads and the container images (packaging/Dockerfile
           # runs them on debian:trixie-slim, glibc 2.41), so the builder must
-          # not drift under us into something newer than what can run them.
-          - runner: ubuntu-24.04
+          # not drift under us. 26.04's own glibc is newer (2.43), but what is
+          # built there needs only 2.38; the image check below fails the run if
+          # that ever passes 2.41.
+          - runner: ubuntu-26.04
             target: linux-x86_64
-          - runner: ubuntu-24.04-arm
+          - runner: ubuntu-26.04-arm
             target: linux-arm64
           # The organization's macvm runner group takes only this file as it is
           # on main: a prerelease from another branch picks macos-latest.
