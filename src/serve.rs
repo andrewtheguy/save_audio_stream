@@ -2,7 +2,7 @@ use axum::{
     Json, Router,
     extract::{Path, Query, State},
     http::{HeaderMap, HeaderValue, StatusCode, header},
-    response::IntoResponse,
+    response::{IntoResponse, Response},
     routing::get,
 };
 use log::error;
@@ -64,6 +64,12 @@ fn requested_range(headers: &HeaderMap, total_len: u64) -> Option<(u64, u64)> {
         (start, end) => (start.parse().ok()?, end.parse::<u64>().ok()?.min(last)),
     };
     (start <= end).then_some((start, end))
+}
+
+/// The answer to a playlist request when no segment of the range exists, because
+/// it was deleted or never recorded. Players cannot use an empty playlist.
+fn no_segments_in_range() -> Response {
+    (StatusCode::NOT_FOUND, "No segments in this range").into_response()
 }
 
 // State for audio serving handlers
@@ -294,6 +300,10 @@ async fn hls_playlist_handler(
         }
     };
 
+    if rows.is_empty() {
+        return no_segments_in_range();
+    }
+
     let mut playlist = String::from("#EXTM3U\n#EXT-X-VERSION:3\n");
     let mut max_duration = 0.0f64;
     let mut segment_durations = Vec::new();
@@ -456,6 +466,10 @@ async fn opus_hls_playlist_handler(
                 .into_response();
         }
     };
+
+    if rows.is_empty() {
+        return no_segments_in_range();
+    }
 
     let mut playlist = String::from("#EXTM3U\n#EXT-X-VERSION:7\n");
     let mut max_duration = 0.0f64;
@@ -1815,9 +1829,9 @@ struct ReceiverPlaylistParams {
         ReceiverPlaylistParams
     ),
     responses(
-        (status = 200, description = "The HLS playlist", body = String, content_type = "application/vnd.apple.mpegurl"),
+        (status = 200, description = "The HLS playlist, without any segments of the range that do not exist", body = String, content_type = "application/vnd.apple.mpegurl"),
         (status = 400, description = "Invalid query parameter", body = String, content_type = "text/plain"),
-        (status = 404, description = "Show not found", body = String, content_type = "text/plain"),
+        (status = 404, description = "Show not found, or no segments in the range", body = String, content_type = "text/plain"),
         (status = 500, description = "Database error", body = String, content_type = "text/plain"),
         (status = 503, description = "Database unavailable", body = String, content_type = "text/plain")
     )
@@ -1865,6 +1879,10 @@ async fn receiver_opus_playlist_handler(
                 .into_response();
         }
     };
+
+    if segment_rows.is_empty() {
+        return no_segments_in_range();
+    }
 
     let segment_list: Vec<(i64, i64)> = segment_rows
         .iter()
@@ -2076,9 +2094,9 @@ async fn receiver_opus_segment_handler(
         ReceiverPlaylistParams
     ),
     responses(
-        (status = 200, description = "The HLS playlist", body = String, content_type = "application/vnd.apple.mpegurl"),
+        (status = 200, description = "The HLS playlist, without any segments of the range that do not exist", body = String, content_type = "application/vnd.apple.mpegurl"),
         (status = 400, description = "Invalid query parameter", body = String, content_type = "text/plain"),
-        (status = 404, description = "Show not found", body = String, content_type = "text/plain"),
+        (status = 404, description = "Show not found, or no segments in the range", body = String, content_type = "text/plain"),
         (status = 500, description = "Database error", body = String, content_type = "text/plain"),
         (status = 503, description = "Database unavailable", body = String, content_type = "text/plain")
     )
@@ -2126,6 +2144,10 @@ async fn receiver_aac_playlist_handler(
                 .into_response();
         }
     };
+
+    if segment_rows.is_empty() {
+        return no_segments_in_range();
+    }
 
     let segment_list: Vec<(i64, i64)> = segment_rows
         .iter()
@@ -2635,5 +2657,68 @@ mod tests {
             inspect_segment_statuses(&state).await,
             [StatusCode::INTERNAL_SERVER_ERROR; 2]
         );
+    }
+
+    /// The playlists of a database that holds only these segments, as
+    /// `(format, status, body)`.
+    async fn inspect_playlists(
+        segment_ids: &[i64],
+        query: &[(&str, &str)],
+    ) -> Vec<(&'static str, StatusCode, String)> {
+        let (pool, _guard) = crate::db::create_test_connection_in_temporary_file()
+            .await
+            .unwrap();
+        crate::db::init_database_schema(&pool).await.unwrap();
+        crate::db::insert_metadata(&pool, "sample_rate", "48000")
+            .await
+            .unwrap();
+        crate::db::insert_section(&pool, 1, 1000).await.unwrap();
+        for &id in segment_ids {
+            crate::db::insert_segment_with_id(&pool, id, 1000, 0, b"audio", 1, 480_000)
+                .await
+                .unwrap();
+        }
+
+        let state = State(StdArc::new(AppState {
+            db_path: PathBuf::new(),
+            audio_format: String::new(),
+            pool,
+        }));
+        let params: HashMap<String, String> = query
+            .iter()
+            .map(|(key, value)| (key.to_string(), value.to_string()))
+            .collect();
+        let opus = opus_hls_playlist_handler(state.clone(), Query(params.clone())).await;
+        let aac = hls_playlist_handler(state, Query(params)).await;
+
+        let mut playlists = Vec::new();
+        for (format, response) in [("opus", opus.into_response()), ("aac", aac.into_response())] {
+            let status = response.status();
+            let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            playlists.push((format, status, String::from_utf8(body.to_vec()).unwrap()));
+        }
+        playlists
+    }
+
+    #[tokio::test]
+    async fn an_inspect_playlist_without_segments_is_not_found() {
+        let missing_range = [("start_id", "1"), ("end_id", "4")];
+        for (format, status, _) in inspect_playlists(&[5, 6], &missing_range).await {
+            assert_eq!(status, StatusCode::NOT_FOUND, "{format}");
+        }
+        for (format, status, _) in inspect_playlists(&[], &[]).await {
+            assert_eq!(status, StatusCode::NOT_FOUND, "{format}, empty database");
+        }
+    }
+
+    #[tokio::test]
+    async fn an_inspect_playlist_has_the_segments_that_exist() {
+        for (format, status, body) in inspect_playlists(&[5, 6], &[("end_id", "5")]).await {
+            assert_eq!(status, StatusCode::OK, "{format}");
+            assert_eq!(body.matches("#EXTINF").count(), 1, "{format}: {body}");
+            assert!(body.contains("-segment/5."), "{format}: {body}");
+        }
     }
 }
