@@ -1919,7 +1919,7 @@ async fn receiver_opus_playlist_handler(
     params(
         ("show_name" = String, Path, description = "Show name"),
         ("filename" = String, Path, description = "`init.mp4`, or `{segment_id}.m4s`", example = "1.m4s"),
-        ("Range" = Option<String>, Header, nullable = false, description = "A single byte range, as `bytes=start-end`, `bytes=start-` or `bytes=-length`; one that is malformed or cannot be satisfied is ignored")
+        ("Range" = Option<String>, Header, nullable = false, description = "A single byte range, as `bytes=start-end`, `bytes=start-` or `bytes=-length`; one that cannot be satisfied is ignored")
     ),
     responses(
         (status = 200, description = "The whole segment", body = AudioBytes, content_type = "audio/mp4"),
@@ -2172,7 +2172,7 @@ async fn receiver_aac_playlist_handler(
     params(
         ("show_name" = String, Path, description = "Show name"),
         ("filename" = String, Path, description = "`{segment_id}.aac`", example = "1.aac"),
-        ("Range" = Option<String>, Header, nullable = false, description = "A single byte range, as `bytes=start-end`, `bytes=start-` or `bytes=-length`; one that is malformed or cannot be satisfied is ignored")
+        ("Range" = Option<String>, Header, nullable = false, description = "A single byte range, as `bytes=start-end`, `bytes=start-` or `bytes=-length`; one that cannot be satisfied is ignored")
     ),
     responses(
         (status = 200, description = "The whole segment", body = AudioBytes, content_type = "audio/aac"),

@@ -341,23 +341,42 @@ async fn a_database_that_is_down_is_reported_soon() {
 /// of them cannot use up the server's.
 #[tokio::test]
 async fn overlapping_show_lists_share_their_connections() {
-    // Takes every connection and never says anything on it
     let postgres = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = postgres.local_addr().unwrap().to_string();
     let names: Vec<String> = (0..15).map(|i| format!("show{i}")).collect();
     let names: Vec<&str> = names.iter().map(String::as_str).collect();
     let base = start_receiver_with_postgres(&address, &names).await;
-
-    let mut open = Vec::new();
     let url = format!("{base}/api/shows");
-    // Well within the 5 seconds after which a check gives up and lets another in
+    let lists = tokio::spawn(async move { tokio::join!(reqwest::get(&url), reqwest::get(&url)) });
+
+    // Hold every connection without a word, for well within the 5 seconds after
+    // which a check gives up and lets another in
+    let mut open = Vec::new();
     let _ = tokio::time::timeout(std::time::Duration::from_secs(2), async {
-        tokio::join!(reqwest::get(&url), reqwest::get(&url), async {
-            loop {
-                open.push(postgres.accept().await.unwrap());
-            }
-        })
+        loop {
+            open.push(postgres.accept().await.unwrap());
+        }
     })
     .await;
-    assert!((1..=20).contains(&open.len()), "{} connections", open.len());
+    // One list alone would open 15
+    assert!(
+        (16..=20).contains(&open.len()),
+        "{} connections",
+        open.len()
+    );
+
+    // Hang up on these and on the rest: both lists are answered
+    drop(open);
+    tokio::spawn(async move {
+        loop {
+            drop(postgres.accept().await);
+        }
+    });
+    let (first, second) = lists.await.unwrap();
+    for list in [first, second] {
+        let list = list.unwrap();
+        assert_eq!(list.status(), 200);
+        let list: Value = list.json().await.unwrap();
+        assert_eq!(list["shows"].as_array().unwrap().len(), names.len());
+    }
 }
