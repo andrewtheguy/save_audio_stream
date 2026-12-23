@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
-import { Routes, Route, useParams, Link } from "react-router-dom";
-import { SessionCard, type SessionInfo } from "./components/SessionCard";
+import { Link, Route, Routes, useParams } from "react-router-dom";
+import { DateFilterControls } from "./components/DateFilterControls";
 import { NowPlayingSection } from "./components/NowPlayingSection";
 import { PaginationControls } from "./components/PaginationControls";
-import { DateFilterControls } from "./components/DateFilterControls";
+import { SessionCard, type SessionInfo } from "./components/SessionCard";
 import { useSessionNavigation } from "./hooks/useSessionNavigation";
 
 interface SessionsResponse {
@@ -106,13 +106,9 @@ function ShowsList({
         <h2>Available Shows</h2>
         <div className="new-data-banner-container">
           {syncStatus ? (
-            <div className="new-data-banner syncing">
-              Sync in progress...
-            </div>
+            <div className="new-data-banner syncing">Sync in progress...</div>
           ) : (
-            <div className="new-data-banner default">
-              Ready
-            </div>
+            <div className="new-data-banner default">Ready</div>
           )}
         </div>
         {shows.length === 0 ? (
@@ -239,7 +235,7 @@ function ShowDetail({
             if (lastSessionId) {
               const sectionId = parseInt(lastSessionId, 10);
               const foundSession = sessionsData.sessions.find(
-                (s: SessionInfo) => s.section_id === sectionId
+                (s: SessionInfo) => s.section_id === sectionId,
               );
               if (foundSession) {
                 setActiveSession(foundSession);
@@ -305,7 +301,7 @@ function ShowDetail({
       // Update activeSession with refreshed data (e.g., new end_id for pending sessions)
       if (activeSession) {
         const updatedSession = sessionsData.sessions.find(
-          (s: SessionInfo) => s.section_id === activeSession.section_id
+          (s: SessionInfo) => s.section_id === activeSession.section_id,
         );
         if (updatedSession) {
           setActiveSession(updatedSession);
@@ -319,7 +315,6 @@ function ShowDetail({
       setIsReloading(false);
     }
   };
-
 
   if (loading) {
     return (
@@ -335,7 +330,9 @@ function ShowDetail({
       <div id="app">
         <h1>Audio Stream Server</h1>
         <div className="error">{error}</div>
-        <Link to="/" className="back-btn">Back to Shows</Link>
+        <Link to="/" className="back-btn">
+          Back to Shows
+        </Link>
       </div>
     );
   }
@@ -362,8 +359,8 @@ function ShowDetail({
         <h1>
           <Link to="/" className="back-btn" title="Back to shows">
             &larr;
-          </Link>
-          {" "}{data.name}
+          </Link>{" "}
+          {data.name}
         </h1>
         <div className="header-buttons">
           <button
@@ -390,17 +387,13 @@ function ShowDetail({
         <h2>Recording Sessions</h2>
         <div className="new-data-banner-container">
           {syncStatus ? (
-            <div className="new-data-banner syncing">
-              Sync in progress...
-            </div>
+            <div className="new-data-banner syncing">Sync in progress...</div>
           ) : newDataAvailable ? (
             <div className="new-data-banner">
               New data available. Click "Reload Sessions" to refresh.
             </div>
           ) : (
-            <div className="new-data-banner default">
-              Up to date
-            </div>
+            <div className="new-data-banner default">Up to date</div>
           )}
         </div>
 
@@ -530,7 +523,7 @@ function InspectView() {
             if (lastSessionId) {
               const sectionId = parseInt(lastSessionId, 10);
               const foundSession = sessionsData.sessions.find(
-                (s: SessionInfo) => s.section_id === sectionId
+                (s: SessionInfo) => s.section_id === sectionId,
               );
               if (foundSession) {
                 setActiveSession(foundSession);
@@ -563,7 +556,7 @@ function InspectView() {
       // Update activeSession with refreshed data (e.g., new end_id for pending sessions)
       if (activeSession) {
         const updatedSession = sessionsData.sessions.find(
-          (s: SessionInfo) => s.section_id === activeSession.section_id
+          (s: SessionInfo) => s.section_id === activeSession.section_id,
         );
         if (updatedSession) {
           setActiveSession(updatedSession);

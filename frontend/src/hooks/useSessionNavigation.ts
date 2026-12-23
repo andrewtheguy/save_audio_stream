@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useEffect, useState } from "react";
 
 interface SessionInfo {
   section_id: number;
@@ -44,9 +44,7 @@ export function useSessionNavigation({
   // Handle go-to-session after filter is cleared and data is loaded
   useEffect(() => {
     if (pendingGoToSession !== null && !dateFilter && sessions.length > 0) {
-      const sessionIndex = sessions.findIndex(
-        (s) => s.section_id === pendingGoToSession
-      );
+      const sessionIndex = sessions.findIndex((s) => s.section_id === pendingGoToSession);
       if (sessionIndex !== -1) {
         const targetPage = Math.floor(sessionIndex / pageSize) + 1;
         setCurrentPage(targetPage);
@@ -65,9 +63,7 @@ export function useSessionNavigation({
       setDateFilter("");
     } else {
       // No filter, just find and navigate to the page
-      const sessionIndex = sessions.findIndex(
-        (s) => s.section_id === activeSession.section_id
-      );
+      const sessionIndex = sessions.findIndex((s) => s.section_id === activeSession.section_id);
       if (sessionIndex !== -1) {
         const targetPage = Math.floor(sessionIndex / pageSize) + 1;
         setCurrentPage(targetPage);

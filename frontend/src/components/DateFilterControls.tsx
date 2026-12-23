@@ -27,11 +27,7 @@ export function DateFilterControls({
           className="date-input"
         />
         {dateFilter && (
-          <button
-            className="clear-filter-btn"
-            onClick={onClearFilter}
-            title="Clear date filter"
-          >
+          <button className="clear-filter-btn" onClick={onClearFilter} title="Clear date filter">
             Clear
           </button>
         )}
