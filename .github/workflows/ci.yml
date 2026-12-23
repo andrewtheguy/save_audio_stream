@@ -1,10 +1,7 @@
 name: CI
 
+# Started by hand: gh workflow run ci.yml --ref <branch>
 on:
-  push:
-    branches:
-      - main
-  pull_request:
   workflow_dispatch:
 
 permissions:

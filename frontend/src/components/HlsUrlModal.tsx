@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import type { SessionInfo } from "./SessionCard";
 
@@ -58,9 +58,6 @@ export function HlsUrlModal({
   const basePath = showName ? `/api/show/${showName}` : "/api";
   const playlistFile = audioFormat === "aac" ? "playlist.m3u8" : "opus-playlist.m3u8";
 
-  const buildUrl = (startId: number, endId: number) =>
-    `${window.location.origin}${basePath}/${playlistFile}?start_id=${startId}&end_id=${endId}`;
-
   const [copied, setCopied] = useState(false);
   const [narrowOpen, setNarrowOpen] = useState(false);
   const [startTime, setStartTime] = useState<string>(toHms(sessionStartMs));
@@ -70,9 +67,10 @@ export function HlsUrlModal({
   const [estimating, setEstimating] = useState(false);
   const [rangeError, setRangeError] = useState<string | null>(null);
 
-  const url = useMemo(() => buildUrl(startId, endId), [startId, endId, basePath, playlistFile]);
+  const url = `${window.location.origin}${basePath}/${playlistFile}?start_id=${startId}&end_id=${endId}`;
 
   const urlInputRef = useRef<HTMLInputElement>(null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies(url): scroll to the end again whenever the shown URL changes
   useEffect(() => {
     const el = urlInputRef.current;
     if (el) el.scrollLeft = el.scrollWidth;

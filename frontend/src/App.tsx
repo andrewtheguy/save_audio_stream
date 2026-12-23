@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Link, Route, Routes, useParams } from "react-router-dom";
 import { DateFilterControls } from "./components/DateFilterControls";
 import { NowPlayingSection } from "./components/NowPlayingSection";
@@ -140,19 +140,41 @@ function getMaxEndId(sessions: SessionInfo[]): number {
   return Math.max(...sessions.map((s) => s.end_id));
 }
 
-// Show detail component for receiver mode
-function ShowDetail({
-  syncStatus,
-  isSyncing,
-  onTriggerSync,
-}: {
+// Build a sessions URL with an optional date filter (sorted descending by default)
+function buildSessionsUrl(basePath: string, filterDate: string): string {
+  let url = `${basePath}/sessions?sort_desc=true`;
+  if (filterDate) {
+    // Parse date string as local time (YYYY-MM-DD format)
+    // Note: new Date("YYYY-MM-DD") parses as UTC, so we split and construct manually
+    const [year, month, day] = filterDate.split("-").map(Number);
+    const startTs = new Date(year, month - 1, day, 0, 0, 0, 0).getTime();
+    // 12am of next day
+    const endTs = new Date(year, month - 1, day + 1, 0, 0, 0, 0).getTime();
+    url += `&start_ts=${startTs}&end_ts=${endTs}`;
+  }
+  return url;
+}
+
+interface ShowDetailProps {
   syncStatus: boolean;
   isSyncing: boolean;
   onTriggerSync: () => void;
-}) {
+}
+
+// Route wrapper: the key gives each show its own state, so nothing carries over from the last one
+function ShowDetailRoute(props: ShowDetailProps) {
   const { showName } = useParams<{ showName: string }>();
   const decodedShowName = showName ? decodeURIComponent(showName) : "";
+  return <ShowDetail key={decodedShowName} showName={decodedShowName} {...props} />;
+}
 
+// Show detail component for receiver mode
+function ShowDetail({
+  showName,
+  syncStatus,
+  isSyncing,
+  onTriggerSync,
+}: ShowDetailProps & { showName: string }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [data, setData] = useState<SessionsResponse | null>(null);
@@ -184,38 +206,16 @@ function ShowDetail({
   const [pageSize] = useState(20);
   const [dateFilter, setDateFilter] = useState<string>("");
 
-  // Helper to build sessions URL with optional date filter (sorted descending by default)
-  const buildSessionsUrl = (filterDate: string) => {
-    let url = `/api/show/${decodedShowName}/sessions?sort_desc=true`;
-    if (filterDate) {
-      // Parse date string as local time (YYYY-MM-DD format)
-      // Note: new Date("YYYY-MM-DD") parses as UTC, so we split and construct manually
-      const [year, month, day] = filterDate.split("-").map(Number);
-      const startOfDay = new Date(year, month - 1, day, 0, 0, 0, 0);
-      const startTs = startOfDay.getTime();
-      // Calculate 12am of next day
-      const endOfDay = new Date(year, month - 1, day + 1, 0, 0, 0, 0);
-      const endTs = endOfDay.getTime();
-      url += `&start_ts=${startTs}&end_ts=${endTs}`;
-    }
-    return url;
-  };
-
-  // Reset active session when show changes
   useEffect(() => {
-    setActiveSession(null);
-  }, [decodedShowName]);
-
-  useEffect(() => {
-    if (!decodedShowName) return;
+    if (!showName) return;
 
     const loadShowData = async () => {
       setLoading(true);
 
       try {
         const [formatData, sessionsData] = await Promise.all([
-          fetch(`/api/show/${decodedShowName}/format`).then((r) => r.json()),
-          fetch(buildSessionsUrl(dateFilter)).then((r) => r.json()),
+          fetch(`/api/show/${showName}/format`).then((r) => r.json()),
+          fetch(buildSessionsUrl(`/api/show/${showName}`, dateFilter)).then((r) => r.json()),
         ]);
 
         setAudioFormat(formatData.format || "opus");
@@ -224,26 +224,24 @@ function ShowDetail({
         setNewDataAvailable(false);
 
         // Fetch metadata for unique_id
-        const metadata = await fetch(`/api/show/${decodedShowName}/metadata`).then((r) => r.json());
+        const metadata = await fetch(`/api/show/${showName}/metadata`).then((r) => r.json());
         setDbUniqueId(metadata.unique_id);
 
-        // Restore last played session for auto-select (only if no active session)
-        if (!activeSession) {
-          try {
-            const lastSessionKey = `${metadata.unique_id}_lastSession`;
-            const lastSessionId = localStorage.getItem(lastSessionKey);
-            if (lastSessionId) {
-              const sectionId = parseInt(lastSessionId, 10);
-              const foundSession = sessionsData.sessions.find(
-                (s: SessionInfo) => s.section_id === sectionId,
-              );
-              if (foundSession) {
-                setActiveSession(foundSession);
-              }
+        // Restore last played session for auto-select, unless one is already active
+        try {
+          const lastSessionKey = `${metadata.unique_id}_lastSession`;
+          const lastSessionId = localStorage.getItem(lastSessionKey);
+          if (lastSessionId) {
+            const sectionId = parseInt(lastSessionId, 10);
+            const foundSession = sessionsData.sessions.find(
+              (s: SessionInfo) => s.section_id === sectionId,
+            );
+            if (foundSession) {
+              setActiveSession((current) => current ?? foundSession);
             }
-          } catch (err) {
-            console.error("Failed to restore last session:", err);
           }
+        } catch (err) {
+          console.error("Failed to restore last session:", err);
         }
 
         setLoading(false);
@@ -255,16 +253,18 @@ function ShowDetail({
     };
 
     loadShowData();
-  }, [decodedShowName, dateFilter]);
+  }, [showName, dateFilter]);
 
   // Check for new data when sync completes
   useEffect(() => {
     // Detect transition from syncing to not syncing
-    if (prevSyncStatus && !syncStatus && decodedShowName && !loading) {
+    if (prevSyncStatus && !syncStatus && showName && !loading) {
       // Sync just completed, check for new data
       const checkForNewData = async () => {
         try {
-          const sessionsData = await fetch(buildSessionsUrl(dateFilter)).then((r) => r.json());
+          const sessionsData = await fetch(
+            buildSessionsUrl(`/api/show/${showName}`, dateFilter),
+          ).then((r) => r.json());
           const newMaxEndId = getMaxEndId(sessionsData.sessions);
           if (newMaxEndId > lastKnownEndId) {
             setNewDataAvailable(true);
@@ -276,12 +276,13 @@ function ShowDetail({
       checkForNewData();
     }
     setPrevSyncStatus(syncStatus);
-  }, [syncStatus, prevSyncStatus, decodedShowName, lastKnownEndId, loading, dateFilter]);
+  }, [syncStatus, prevSyncStatus, showName, lastKnownEndId, loading, dateFilter]);
 
   // Use shared navigation hook (must be called before any conditional returns)
   const { handleGoToActiveSession } = useSessionNavigation({
     activeSession,
     sessions: data?.sessions || [],
+    loading,
     dateFilter,
     pageSize,
     setDateFilter,
@@ -293,7 +294,9 @@ function ShowDetail({
 
     setIsReloading(true);
     try {
-      const sessionsData = await fetch(buildSessionsUrl(dateFilter)).then((r) => r.json());
+      const sessionsData = await fetch(buildSessionsUrl(`/api/show/${showName}`, dateFilter)).then(
+        (r) => r.json(),
+      );
       setData(sessionsData);
       setLastKnownEndId(getMaxEndId(sessionsData.sessions));
       setNewDataAvailable(false);
@@ -418,7 +421,7 @@ function ShowDetail({
           onGoToSession={handleGoToActiveSession}
           formatDuration={formatDuration}
           formatDateWithTimeRange={formatDateWithTimeRange}
-          showName={decodedShowName}
+          showName={showName}
         />
 
         {totalSessions === 0 ? (
@@ -432,7 +435,7 @@ function ShowDetail({
                 isActive={activeSession?.section_id === session.section_id}
                 onSelect={setActiveSession}
                 audioFormat={audioFormat}
-                showName={decodedShowName}
+                showName={showName}
                 savedPosition={getSavedPosition(session.section_id)}
                 formatDuration={formatDuration}
                 formatDateWithTimeRange={formatDateWithTimeRange}
@@ -468,23 +471,6 @@ function InspectView() {
   const [pageSize] = useState(20);
   const [dateFilter, setDateFilter] = useState<string>("");
 
-  // Helper to build sessions URL with optional date filter (sorted descending by default)
-  const buildSessionsUrl = (filterDate: string) => {
-    let url = "/api/sessions?sort_desc=true";
-    if (filterDate) {
-      // Parse date string as local time (YYYY-MM-DD format)
-      // Note: new Date("YYYY-MM-DD") parses as UTC, so we split and construct manually
-      const [year, month, day] = filterDate.split("-").map(Number);
-      const startOfDay = new Date(year, month - 1, day, 0, 0, 0, 0);
-      const startTs = startOfDay.getTime();
-      // Calculate 12am of next day
-      const endOfDay = new Date(year, month - 1, day + 1, 0, 0, 0, 0);
-      const endTs = endOfDay.getTime();
-      url += `&start_ts=${startTs}&end_ts=${endTs}`;
-    }
-    return url;
-  };
-
   // Helper to get saved position for any session
   const getSavedPosition = (sectionId: number): number | undefined => {
     if (!dbUniqueId) return undefined;
@@ -505,7 +491,7 @@ function InspectView() {
       try {
         const [formatData, sessionsData] = await Promise.all([
           fetch("/api/format").then((r) => r.json()),
-          fetch(buildSessionsUrl(dateFilter)).then((r) => r.json()),
+          fetch(buildSessionsUrl("/api", dateFilter)).then((r) => r.json()),
         ]);
 
         setAudioFormat(formatData.format || "opus");
@@ -515,23 +501,21 @@ function InspectView() {
         const metadata = await fetch("/api/metadata").then((r) => r.json());
         setDbUniqueId(metadata.unique_id);
 
-        // Restore last played session for auto-select (only if no active session)
-        if (!activeSession) {
-          try {
-            const lastSessionKey = `${metadata.unique_id}_lastSession`;
-            const lastSessionId = localStorage.getItem(lastSessionKey);
-            if (lastSessionId) {
-              const sectionId = parseInt(lastSessionId, 10);
-              const foundSession = sessionsData.sessions.find(
-                (s: SessionInfo) => s.section_id === sectionId,
-              );
-              if (foundSession) {
-                setActiveSession(foundSession);
-              }
+        // Restore last played session for auto-select, unless one is already active
+        try {
+          const lastSessionKey = `${metadata.unique_id}_lastSession`;
+          const lastSessionId = localStorage.getItem(lastSessionKey);
+          if (lastSessionId) {
+            const sectionId = parseInt(lastSessionId, 10);
+            const foundSession = sessionsData.sessions.find(
+              (s: SessionInfo) => s.section_id === sectionId,
+            );
+            if (foundSession) {
+              setActiveSession((current) => current ?? foundSession);
             }
-          } catch (err) {
-            console.error("Failed to restore last session:", err);
           }
+        } catch (err) {
+          console.error("Failed to restore last session:", err);
         }
 
         setLoading(false);
@@ -550,7 +534,7 @@ function InspectView() {
 
     setIsReloading(true);
     try {
-      const sessionsData = await fetch(buildSessionsUrl(dateFilter)).then((r) => r.json());
+      const sessionsData = await fetch(buildSessionsUrl("/api", dateFilter)).then((r) => r.json());
       setData(sessionsData);
 
       // Update activeSession with refreshed data (e.g., new end_id for pending sessions)
@@ -580,6 +564,7 @@ function InspectView() {
   const { handleGoToActiveSession } = useSessionNavigation({
     activeSession,
     sessions: data?.sessions || [],
+    loading,
     dateFilter,
     pageSize,
     setDateFilter,
@@ -699,6 +684,18 @@ function App() {
   const [syncStatus, setSyncStatus] = useState<boolean>(false);
   const [isReloading, setIsReloading] = useState(false);
 
+  const loadShows = useCallback(async () => {
+    try {
+      const resp = await fetch("/api/shows");
+      const showsData: ShowsResponse = await resp.json();
+      setShows(showsData.shows);
+      setLoading(false);
+    } catch (err) {
+      console.error("Failed to load shows:", err);
+      setLoading(false);
+    }
+  }, []);
+
   // Detect mode on mount
   useEffect(() => {
     fetch("/api/mode")
@@ -719,7 +716,7 @@ function App() {
         setError(`Failed to detect mode: ${err instanceof Error ? err.message : String(err)}`);
         setLoading(false);
       });
-  }, []);
+  }, [loadShows]);
 
   // Poll sync status in receiver mode
   useEffect(() => {
@@ -741,18 +738,6 @@ function App() {
     const interval = setInterval(checkSyncStatus, 3000);
     return () => clearInterval(interval);
   }, [mode]);
-
-  const loadShows = async () => {
-    try {
-      const resp = await fetch("/api/shows");
-      const showsData: ShowsResponse = await resp.json();
-      setShows(showsData.shows);
-      setLoading(false);
-    } catch (err) {
-      console.error("Failed to load shows:", err);
-      setLoading(false);
-    }
-  };
 
   const handleTriggerSync = async () => {
     if (isSyncing || syncStatus) return;
@@ -818,7 +803,7 @@ function App() {
       <Route
         path="/show/:showName"
         element={
-          <ShowDetail
+          <ShowDetailRoute
             syncStatus={syncStatus}
             isSyncing={isSyncing}
             onTriggerSync={handleTriggerSync}
