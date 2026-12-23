@@ -165,6 +165,6 @@ Given: show_name, desired_start_ms, desired_end_ms
 
 - `estimate_segment` uses linear interpolation — the returned segment ID is approximate but generally accurate to within a few seconds.
 - If `timestamp_ms` falls outside a session's boundaries, the API returns a `400` error with the session's actual `section_start_ms` and `section_end_ms`.
-- Segments removed by retention are left out of a playlist without an error. If none of the range is left, the API returns a `404`. `GET /api/show/{show}/segments/range` gives the IDs that still exist.
+- Segments removed by retention are left out of a playlist without an error. If none of the range is left, the API returns a `404`. `GET /api/show/{show}/segments/range` returns the first and last available segment IDs. Individual IDs within that range may still be missing.
 - Timestamps are Unix milliseconds. Convert local times to UTC before querying.
 - For AAC format, replace `opus-playlist.m3u8` with `playlist.m3u8` and `opus-segment` with `aac-segment`.
