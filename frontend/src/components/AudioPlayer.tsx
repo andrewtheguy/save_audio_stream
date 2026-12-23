@@ -1,4 +1,5 @@
-import React, { useEffect, useRef, useState, useMemo } from "react";
+import type React from "react";
+import { useEffect, useRef, useState, useMemo } from "react";
 import Hls from "hls.js";
 
 interface AudioPlayerProps {
@@ -16,7 +17,7 @@ interface AudioPlayerProps {
 type TimeMode = "relative" | "absolute" | "hour";
 
 function formatTime(seconds: number): string {
-  if (!isFinite(seconds)) return "--:--";
+  if (!Number.isFinite(seconds)) return "--:--";
   const hours = Math.floor(seconds / 3600);
   const minutes = Math.floor((seconds % 3600) / 60);
   const secs = Math.floor(seconds % 60);
@@ -27,29 +28,15 @@ function formatTime(seconds: number): string {
   return `${minutes}:${secs.toString().padStart(2, "0")}`;
 }
 
-function formatAbsoluteTime(timestampMs: number, offsetSeconds: number): string {
-  if (!isFinite(offsetSeconds)) return "--:--:--";
-  const absoluteTime = new Date(timestampMs + offsetSeconds * 1000);
-  return `${absoluteTime.toLocaleDateString()}, ${absoluteTime.toLocaleTimeString()}`;
-}
-
 function formatAbsoluteTimeOnly(timestampMs: number, offsetSeconds: number): string {
-  if (!isFinite(offsetSeconds)) return "--:--:--";
+  if (!Number.isFinite(offsetSeconds)) return "--:--:--";
   const absoluteTime = new Date(timestampMs + offsetSeconds * 1000);
   return absoluteTime.toLocaleTimeString();
 }
 
-// Format seconds within an hour as MM:SS.ss
-function formatHourTime(secondsInHour: number): string {
-  if (!isFinite(secondsInHour)) return "--:--.--";
-  const minutes = Math.floor(secondsInHour / 60);
-  const secs = secondsInHour % 60;
-  return `${minutes.toString().padStart(2, "0")}:${secs.toFixed(2).padStart(5, "0")}`;
-}
-
 // Format timestamp as time only for hour view markers
 function formatTimestampTimeOnly(timestampMs: number): string {
-  if (!isFinite(timestampMs)) return "--:--:--";
+  if (!Number.isFinite(timestampMs)) return "--:--:--";
   const date = new Date(timestampMs);
   return date.toLocaleTimeString();
 }
@@ -215,7 +202,7 @@ export function AudioPlayer({ format, startId, endId, sessionTimestamp, dbUnique
             retryCountRef.current += 1;
 
             if (retryCountRef.current <= maxRetries) {
-              const retryDelay = Math.min(1000 * Math.pow(2, retryCountRef.current - 1), 10000);
+              const retryDelay = Math.min(1000 * 2 ** (retryCountRef.current - 1), 10000);
               console.log(`HLS error (${data.type}), retrying in ${retryDelay}ms (attempt ${retryCountRef.current}/${maxRetries})`);
               setError(`Connection error, retrying... (${retryCountRef.current}/${maxRetries})`);
 

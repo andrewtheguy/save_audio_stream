@@ -42,11 +42,6 @@ function formatDuration(seconds: number): string {
   }
 }
 
-function formatTimestamp(timestampMs: number): string {
-  const date = new Date(timestampMs);
-  return date.toLocaleString();
-}
-
 function formatDateWithTimeRange(startMs: number, endMs: number): string {
   const startDate = new Date(startMs);
   const endDate = new Date(endMs);
@@ -178,7 +173,7 @@ function ShowDetail({
       const stored = localStorage.getItem(`${dbUniqueId}_position_${sectionId}`);
       if (stored) {
         const position = parseFloat(stored);
-        return isFinite(position) ? position : undefined;
+        return Number.isFinite(position) ? position : undefined;
       }
     } catch (err) {
       console.error("Failed to get saved position:", err);
@@ -504,7 +499,7 @@ function InspectView() {
       const stored = localStorage.getItem(`${dbUniqueId}_position_${sectionId}`);
       if (stored) {
         const position = parseFloat(stored);
-        return isFinite(position) ? position : undefined;
+        return Number.isFinite(position) ? position : undefined;
       }
     } catch (err) {
       console.error("Failed to get saved position:", err);
@@ -702,6 +697,7 @@ function InspectView() {
 // Main App component with routing
 function App() {
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [mode, setMode] = useState<"inspect" | "receiver">("inspect");
 
   // Receiver mode state
@@ -792,6 +788,15 @@ function App() {
       <div id="app">
         <h1>Audio Stream Server</h1>
         <div className="loading">Loading...</div>
+      </div>
+    );
+  }
+
+  if (error) {
+    return (
+      <div id="app">
+        <h1>Audio Stream Server</h1>
+        <div className="error">{error}</div>
       </div>
     );
   }
