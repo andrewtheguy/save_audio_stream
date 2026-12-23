@@ -560,6 +560,7 @@ These endpoints are available for browsing and playing back recorded audio. The 
 | Estimate segment | `GET /api/session/{id}/estimate_segment?timestamp_ms=N` | `GET /api/show/{show}/session/{id}/estimate_segment?timestamp_ms=N` | Estimate segment ID from timestamp |
 | Sync status | - | `GET /api/sync/status` | Check if background sync is in progress |
 | Trigger sync | - | `POST /api/sync` | Manually trigger sync |
+| OpenAPI document | - | `GET /api/openapi.json` | [OpenAPI](https://spec.openapis.org/oas/v3.1.0) 3.1 description of the receiver's endpoints |
 
 **HLS Streaming Endpoints (format-specific):**
 

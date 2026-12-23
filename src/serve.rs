@@ -1,5 +1,5 @@
 use axum::{
-    Router,
+    Json, Router,
     extract::{Path, Query, State},
     http::{HeaderMap, HeaderValue, StatusCode, header},
     response::IntoResponse,
@@ -14,7 +14,10 @@ use sqlx::sqlite::SqlitePool;
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc as StdArc;
+use tokio::{sync::Semaphore, task::JoinSet};
 use tower_http::cors::{Any, CorsLayer};
+use utoipa::{IntoParams, OpenApi, ToSchema};
+use utoipa_axum::{router::OpenApiRouter, routes};
 
 use crate::constants::EXPECTED_DB_VERSION;
 use crate::fmp4::{generate_init_segment, generate_media_segment};
@@ -44,6 +47,23 @@ fn parse_opus_packets(data: &[u8]) -> Result<Vec<Vec<u8>>, String> {
     }
 
     Ok(packets)
+}
+
+/// The first and last byte a `Range` header asks for, out of `total_len`. None
+/// when there is no such header, or it is malformed, cannot be satisfied or asks
+/// for several ranges: the whole body answers those. A number with a leading `+`
+/// is malformed too, but is read as the number.
+fn requested_range(headers: &HeaderMap, total_len: u64) -> Option<(u64, u64)> {
+    let last = total_len.checked_sub(1)?;
+    let range = headers.get(header::RANGE)?.to_str().ok()?;
+    let (start, end) = range.strip_prefix("bytes=")?.split_once('-')?;
+    let (start, end) = match (start, end) {
+        // `-n` is the last n bytes, or all of a body shorter than that
+        ("", length) => (total_len.saturating_sub(length.parse().ok()?), last),
+        (start, "") => (start.parse().ok()?, last),
+        (start, end) => (start.parse().ok()?, end.parse::<u64>().ok()?.min(last)),
+    };
+    (start <= end).then_some((start, end))
 }
 
 // State for audio serving handlers
@@ -184,13 +204,13 @@ pub fn inspect_audio(
     })
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, ToSchema)]
 struct SegmentRange {
     start_id: i64,
     end_id: i64,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, ToSchema)]
 struct SessionInfo {
     section_id: i64,
     start_id: i64,
@@ -199,13 +219,13 @@ struct SessionInfo {
     duration_ms: i64,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, ToSchema)]
 struct SessionsResponse {
     name: String,
     sessions: Vec<SessionInfo>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, ToSchema)]
 struct Metadata {
     unique_id: String,
     name: String,
@@ -328,8 +348,9 @@ async fn aac_segment_handler(
     let pool = &state.pool;
 
     let sql = segments::select_audio_by_id(seg_id);
-    let audio_data: Vec<u8> = match sqlx::query_scalar(&sql).fetch_one(pool).await {
-        Ok(data) => data,
+    let audio_data: Vec<u8> = match sqlx::query_scalar(&sql).fetch_optional(pool).await {
+        Ok(Some(data)) => data,
+        Ok(None) => return (StatusCode::NOT_FOUND, "Segment not found").into_response(),
         Err(e) => {
             error!("Failed to query segment {}: {}", seg_id, e);
             return (
@@ -343,43 +364,25 @@ async fn aac_segment_handler(
     let total_len = audio_data.len() as u64;
 
     // Handle Range requests
-    if let Some(range_header) = headers.get(header::RANGE)
-        && let Ok(range_str) = range_header.to_str()
-        && let Some(range) = range_str.strip_prefix("bytes=")
-    {
-        let parts: Vec<&str> = range.split('-').collect();
-        if parts.len() == 2 {
-            let start: u64 = parts[0].parse().unwrap_or(0);
-            let end: u64 = if parts[1].is_empty() {
-                total_len - 1
-            } else {
-                parts[1].parse().unwrap_or(total_len - 1).min(total_len - 1)
-            };
-
-            if start < total_len {
-                let range_data = audio_data[start as usize..=(end as usize)].to_vec();
-                return (
-                    StatusCode::PARTIAL_CONTENT,
-                    [
-                        (header::CONTENT_TYPE, HeaderValue::from_static("audio/aac")),
-                        (
-                            header::CONTENT_RANGE,
-                            HeaderValue::from_str(&format!(
-                                "bytes {}-{}/{}",
-                                start, end, total_len
-                            ))
-                            .unwrap(),
-                        ),
-                        (
-                            header::CONTENT_LENGTH,
-                            HeaderValue::from_str(&(end - start + 1).to_string()).unwrap(),
-                        ),
-                    ],
-                    range_data,
-                )
-                    .into_response();
-            }
-        }
+    if let Some((start, end)) = requested_range(&headers, total_len) {
+        let range_data = audio_data[start as usize..=(end as usize)].to_vec();
+        return (
+            StatusCode::PARTIAL_CONTENT,
+            [
+                (header::CONTENT_TYPE, HeaderValue::from_static("audio/aac")),
+                (
+                    header::CONTENT_RANGE,
+                    HeaderValue::from_str(&format!("bytes {}-{}/{}", start, end, total_len))
+                        .unwrap(),
+                ),
+                (
+                    header::CONTENT_LENGTH,
+                    HeaderValue::from_str(&(end - start + 1).to_string()).unwrap(),
+                ),
+            ],
+            range_data,
+        )
+            .into_response();
     }
 
     // Return full segment
@@ -544,8 +547,9 @@ async fn opus_segment_handler(
     let pool = &state.pool;
 
     let sql = segments::select_audio_by_id(seg_id);
-    let audio_data: Vec<u8> = match sqlx::query_scalar(&sql).fetch_one(pool).await {
-        Ok(data) => data,
+    let audio_data: Vec<u8> = match sqlx::query_scalar(&sql).fetch_optional(pool).await {
+        Ok(Some(data)) => data,
+        Ok(None) => return (StatusCode::NOT_FOUND, "Segment not found").into_response(),
         Err(e) => {
             error!("Failed to query segment {}: {}", seg_id, e);
             return (
@@ -599,43 +603,25 @@ async fn opus_segment_handler(
     let total_len = media_segment.len() as u64;
 
     // Handle Range requests
-    if let Some(range_header) = headers.get(header::RANGE)
-        && let Ok(range_str) = range_header.to_str()
-        && let Some(range) = range_str.strip_prefix("bytes=")
-    {
-        let parts: Vec<&str> = range.split('-').collect();
-        if parts.len() == 2 {
-            let start: u64 = parts[0].parse().unwrap_or(0);
-            let end: u64 = if parts[1].is_empty() {
-                total_len - 1
-            } else {
-                parts[1].parse().unwrap_or(total_len - 1).min(total_len - 1)
-            };
-
-            if start < total_len {
-                let range_data = media_segment[start as usize..=(end as usize)].to_vec();
-                return (
-                    StatusCode::PARTIAL_CONTENT,
-                    [
-                        (header::CONTENT_TYPE, HeaderValue::from_static("audio/mp4")),
-                        (
-                            header::CONTENT_RANGE,
-                            HeaderValue::from_str(&format!(
-                                "bytes {}-{}/{}",
-                                start, end, total_len
-                            ))
-                            .unwrap(),
-                        ),
-                        (
-                            header::CONTENT_LENGTH,
-                            HeaderValue::from_str(&(end - start + 1).to_string()).unwrap(),
-                        ),
-                    ],
-                    range_data,
-                )
-                    .into_response();
-            }
-        }
+    if let Some((start, end)) = requested_range(&headers, total_len) {
+        let range_data = media_segment[start as usize..=(end as usize)].to_vec();
+        return (
+            StatusCode::PARTIAL_CONTENT,
+            [
+                (header::CONTENT_TYPE, HeaderValue::from_static("audio/mp4")),
+                (
+                    header::CONTENT_RANGE,
+                    HeaderValue::from_str(&format!("bytes {}-{}/{}", start, end, total_len))
+                        .unwrap(),
+                ),
+                (
+                    header::CONTENT_LENGTH,
+                    HeaderValue::from_str(&(end - start + 1).to_string()).unwrap(),
+                ),
+            ],
+            range_data,
+        )
+            .into_response();
     }
 
     // Return full segment
@@ -653,7 +639,7 @@ async fn opus_segment_handler(
         .into_response()
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, ToSchema)]
 struct FormatResponse {
     format: String,
 }
@@ -1002,22 +988,25 @@ async fn session_latest_handler(
     }
 }
 
-#[derive(serde::Deserialize)]
+#[derive(serde::Deserialize, IntoParams)]
 struct EstimateSegmentParams {
+    /// Unix timestamp in milliseconds, within the section
     timestamp_ms: i64,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, ToSchema)]
 struct EstimateSegmentResponse {
     section_id: i64,
     estimated_segment_id: i64,
     timestamp_ms: i64,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, ToSchema)]
 struct EstimateSegmentError {
     error: String,
+    #[schema(required)]
     section_start_ms: Option<i64>,
+    #[schema(required)]
     section_end_ms: Option<i64>,
 }
 
@@ -1171,7 +1160,6 @@ async fn inspect_mode_handler() -> impl IntoResponse {
 // Receiver Mode - Multi-show frontend with background sync
 // ============================================================================
 
-use axum::routing::post;
 use serde::Deserialize;
 
 /// State for receiver mode (multi-show with background sync, using PostgreSQL)
@@ -1243,62 +1231,7 @@ pub fn receiver_audio(
     // Create tokio runtime and run server
     let rt = tokio::runtime::Runtime::new()?;
     rt.block_on(async {
-        let cors = CorsLayer::new()
-            .allow_origin(Any)
-            .allow_methods(Any)
-            .allow_headers(Any);
-
-        // API routes for receiver mode
-        let api_routes = Router::new()
-            // Show listing and selection
-            .route("/api/shows", get(receiver_shows_handler))
-            .route("/api/mode", get(receiver_mode_handler))
-            // Per-show routes
-            .route(
-                "/api/show/{show_name}/format",
-                get(receiver_show_format_handler),
-            )
-            .route(
-                "/api/show/{show_name}/sessions",
-                get(receiver_show_sessions_handler),
-            )
-            .route(
-                "/api/show/{show_name}/metadata",
-                get(receiver_show_metadata_handler),
-            )
-            .route(
-                "/api/show/{show_name}/segments/range",
-                get(receiver_show_segments_range_handler),
-            )
-            .route(
-                "/api/show/{show_name}/session/{section_id}/estimate_segment",
-                get(receiver_estimate_segment_handler),
-            )
-            // HLS routes for selected show
-            .route(
-                "/api/show/{show_name}/opus-playlist.m3u8",
-                get(receiver_opus_playlist_handler),
-            )
-            .route(
-                "/api/show/{show_name}/opus-segment/{filename}",
-                get(receiver_opus_segment_handler),
-            )
-            .route(
-                "/api/show/{show_name}/playlist.m3u8",
-                get(receiver_aac_playlist_handler),
-            )
-            .route(
-                "/api/show/{show_name}/aac-segment/{filename}",
-                get(receiver_aac_segment_handler),
-            )
-            // Sync control
-            .route("/api/sync", post(receiver_trigger_sync_handler))
-            .route("/api/sync/status", get(receiver_sync_status_handler));
-
-        let app = api_routes
-            .fallback(crate::web::serve)
-            .layer(cors)
-            .with_state(app_state);
+        let app = receiver_router(app_state);
 
         let listener = tokio::net::TcpListener::bind(format!("[::]:{}", port))
             .await
@@ -1311,26 +1244,102 @@ pub fn receiver_audio(
     })
 }
 
+/// What the receiver's OpenAPI document says beyond its routes. The version is
+/// the package's.
+#[derive(OpenApi)]
+#[openapi(
+    info(
+        title = "save_audio_stream receiver API",
+        description = "Browse and play back synced shows, and control syncing."
+    ),
+    tags(
+        (name = "server", description = "What this server is"),
+        (name = "shows", description = "Synced shows and their recording sessions"),
+        (name = "playback", description = "HLS playlists and audio segments"),
+        (name = "sync", description = "Syncing from the recording server")
+    )
+)]
+struct ReceiverApiDoc;
+
+// The body of an audio segment in the OpenAPI document, where a bare `Vec<u8>`
+// would be a JSON array of numbers. The doc comment below is published there.
+/// Audio data
+#[derive(ToSchema)]
+#[schema(value_type = String, format = Binary)]
+struct AudioBytes(#[expect(dead_code, reason = "only describes a body")] Vec<u8>);
+
+/// The receiver's routes, with the OpenAPI document describing them at
+/// `/api/openapi.json`. `routes!` takes each path and method from the handler's
+/// `#[utoipa::path]`, so a route cannot be served without being documented.
+pub fn receiver_router(state: StdArc<ReceiverAppState>) -> Router {
+    let cors = CorsLayer::new()
+        .allow_origin(Any)
+        .allow_methods(Any)
+        .allow_headers(Any);
+
+    let (api_routes, mut openapi) = OpenApiRouter::with_openapi(ReceiverApiDoc::openapi())
+        // Show listing and selection
+        .routes(routes!(receiver_shows_handler))
+        .routes(routes!(receiver_mode_handler))
+        // Per-show routes
+        .routes(routes!(receiver_show_format_handler))
+        .routes(routes!(receiver_show_sessions_handler))
+        .routes(routes!(receiver_show_metadata_handler))
+        .routes(routes!(receiver_show_segments_range_handler))
+        .routes(routes!(receiver_estimate_segment_handler))
+        // HLS routes for selected show
+        .routes(routes!(receiver_opus_playlist_handler))
+        .routes(routes!(receiver_opus_segment_handler))
+        .routes(routes!(receiver_aac_playlist_handler))
+        .routes(routes!(receiver_aac_segment_handler))
+        // Sync control
+        .routes(routes!(receiver_trigger_sync_handler))
+        .routes(routes!(receiver_sync_status_handler))
+        .split_for_parts();
+    // utoipa fills this from Cargo.toml, which names no license
+    openapi.info.license = None;
+
+    api_routes
+        .route("/api/openapi.json", get(async move || Json(openapi)))
+        .fallback(crate::web::serve)
+        .layer(cors)
+        .with_state(state)
+}
+
 // ============================================================================
 // Receiver Mode Handlers
 // ============================================================================
 
-#[derive(Serialize)]
+#[derive(Serialize, ToSchema)]
 struct ReceiverShowInfo {
     name: String,
+    /// Null until the show has been synced, or when its database cannot be read
+    #[schema(required)]
     audio_format: Option<String>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, ToSchema)]
 struct ReceiverShowsResponse {
     shows: Vec<ReceiverShowInfo>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, ToSchema)]
 struct ModeResponse {
     mode: String,
 }
 
+/// Server mode
+///
+/// Always `receiver` here; the other server modes answer with their own name.
+#[utoipa::path(
+    get,
+    path = "/api/mode",
+    operation_id = "getMode",
+    tag = "server",
+    responses(
+        (status = 200, description = "The server's mode", body = ModeResponse)
+    )
+)]
 async fn receiver_mode_handler() -> impl IntoResponse {
     (
         StatusCode::OK,
@@ -1342,12 +1351,43 @@ async fn receiver_mode_handler() -> impl IntoResponse {
     )
 }
 
+/// How many shows are checked at a time, by all listings together. Each takes a
+/// connection, and PostgreSQL allows 100 in all by default.
+static SHOW_CHECK_SLOTS: Semaphore = Semaphore::const_new(20);
+
+/// The audio format of a show, or None when its database cannot be read
+async fn show_audio_format(state: &ReceiverAppState, show_name: &str) -> Option<String> {
+    let pool = crate::db_postgres::open_postgres_connection_for_web_request(
+        &state.config.database.url,
+        &state.password,
+        &crate::sync::get_pg_database_name(&state.config.database.prefix, show_name),
+    )
+    .await
+    .ok()?;
+    sqlx::query_scalar(&metadata::select_by_key_pg("audio_format"))
+        .fetch_one(&pool)
+        .await
+        .ok()
+}
+
+/// List shows
+///
+/// The configured shows, or every show of the recording server when none are
+/// configured (an empty list if it cannot be reached), sorted by name.
+#[utoipa::path(
+    get,
+    path = "/api/shows",
+    operation_id = "listShows",
+    tag = "shows",
+    responses(
+        (status = 200, description = "The shows", body = ReceiverShowsResponse)
+    )
+)]
 async fn receiver_shows_handler(
     State(state): State<StdArc<ReceiverAppState>>,
 ) -> impl IntoResponse {
     // Query PostgreSQL databases for available shows
     // Try to connect to each show database and verify it exists
-    let mut shows = Vec::new();
 
     // If we have a whitelist, use it. Otherwise query the remote for available shows
     let show_names: Vec<String> = if let Some(ref filter) = state.config.shows {
@@ -1381,32 +1421,18 @@ async fn receiver_shows_handler(
         }
     };
 
-    for show_name in show_names {
-        let database_name =
-            crate::sync::get_pg_database_name(&state.config.database.prefix, &show_name);
-        // Try to connect and get audio format
-        let audio_format = match crate::db_postgres::open_postgres_connection(
-            &state.config.database.url,
-            &state.password,
-            &database_name,
-        )
-        .await
-        {
-            Ok(pool) => {
-                let sql = metadata::select_by_key_pg("audio_format");
-                sqlx::query_scalar::<_, String>(&sql)
-                    .fetch_one(&pool)
-                    .await
-                    .ok()
-            }
-            Err(_) => None,
-        };
-
-        shows.push(ReceiverShowInfo {
-            name: show_name,
-            audio_format,
+    // Ask every show's database at the same time, so that one that is slow to
+    // answer does not hold up the rest
+    let mut checks = JoinSet::new();
+    for name in show_names {
+        let state = state.clone();
+        checks.spawn(async move {
+            let _slot = SHOW_CHECK_SLOTS.acquire().await.expect("never closed");
+            let audio_format = show_audio_format(&state, &name).await;
+            ReceiverShowInfo { name, audio_format }
         });
     }
+    let mut shows = checks.join_all().await;
 
     // Sort shows by name
     shows.sort_by(|a, b| a.name.cmp(&b.name));
@@ -1419,28 +1445,55 @@ async fn receiver_shows_handler(
         .into_response()
 }
 
-/// Open a PostgreSQL connection for a specific show
-async fn open_show_pg_pool(state: &ReceiverAppState, show_name: &str) -> Result<PgPool, String> {
+/// Open a PostgreSQL connection for a specific show. The error is the answer to
+/// give: 404 when the show has no database, 503 when the server cannot be used.
+async fn open_show_pg_pool(
+    state: &ReceiverAppState,
+    show_name: &str,
+) -> Result<PgPool, (StatusCode, String)> {
     let database_name = crate::sync::get_pg_database_name(&state.config.database.prefix, show_name);
-    crate::db_postgres::open_postgres_connection(
+    crate::db_postgres::open_postgres_connection_for_web_request(
         &state.config.database.url,
         &state.password,
         &database_name,
     )
     .await
-    .map_err(|e| format!("Failed to connect to database '{}': {}", database_name, e))
+    .map_err(|e| {
+        error!("Failed to open database for show '{}': {}", show_name, e);
+        if crate::db_postgres::is_missing_database(e.as_ref()) {
+            (StatusCode::NOT_FOUND, "Show not found".to_string())
+        } else {
+            (
+                StatusCode::SERVICE_UNAVAILABLE,
+                format!("Database unavailable: {}", e),
+            )
+        }
+    })
 }
 
+/// Audio format of a show
+#[utoipa::path(
+    get,
+    path = "/api/show/{show_name}/format",
+    operation_id = "getShowFormat",
+    tag = "shows",
+    params(
+        ("show_name" = String, Path, description = "Show name")
+    ),
+    responses(
+        (status = 200, description = "The audio format", body = FormatResponse),
+        (status = 404, description = "Show not found", body = String, content_type = "text/plain"),
+        (status = 500, description = "Database error", body = String, content_type = "text/plain"),
+        (status = 503, description = "Database unavailable", body = String, content_type = "text/plain")
+    )
+)]
 async fn receiver_show_format_handler(
     State(state): State<StdArc<ReceiverAppState>>,
     Path(show_name): Path<String>,
 ) -> impl IntoResponse {
     let pool = match open_show_pg_pool(&state, &show_name).await {
         Ok(p) => p,
-        Err(e) => {
-            error!("Failed to open database for show '{}': {}", show_name, e);
-            return (StatusCode::NOT_FOUND, format!("Show not found: {}", e)).into_response();
-        }
+        Err(e) => return e.into_response(),
     };
 
     let sql = metadata::select_by_key_pg("audio_format");
@@ -1470,14 +1523,37 @@ async fn receiver_show_format_handler(
         .into_response()
 }
 
-#[derive(serde::Deserialize)]
+#[derive(serde::Deserialize, IntoParams)]
 struct SessionsQueryParams {
+    /// Only sessions starting at or after this Unix timestamp in milliseconds
+    #[param(nullable = false)]
     start_ts: Option<i64>,
+    /// Only sessions starting before this Unix timestamp in milliseconds
+    #[param(nullable = false)]
     end_ts: Option<i64>,
+    /// Newest first instead of oldest first
     #[serde(default)]
     sort_desc: bool,
 }
 
+/// List recording sessions of a show
+#[utoipa::path(
+    get,
+    path = "/api/show/{show_name}/sessions",
+    operation_id = "listShowSessions",
+    tag = "shows",
+    params(
+        ("show_name" = String, Path, description = "Show name"),
+        SessionsQueryParams
+    ),
+    responses(
+        (status = 200, description = "The sessions", body = SessionsResponse),
+        (status = 400, description = "Invalid query parameter", body = String, content_type = "text/plain"),
+        (status = 404, description = "Show not found", body = String, content_type = "text/plain"),
+        (status = 500, description = "Database error", body = String, content_type = "text/plain"),
+        (status = 503, description = "Database unavailable", body = String, content_type = "text/plain")
+    )
+)]
 async fn receiver_show_sessions_handler(
     State(state): State<StdArc<ReceiverAppState>>,
     Path(show_name): Path<String>,
@@ -1485,10 +1561,7 @@ async fn receiver_show_sessions_handler(
 ) -> impl IntoResponse {
     let pool = match open_show_pg_pool(&state, &show_name).await {
         Ok(p) => p,
-        Err(e) => {
-            error!("Failed to open database for show '{}': {}", show_name, e);
-            return (StatusCode::NOT_FOUND, format!("Show not found: {}", e)).into_response();
-        }
+        Err(e) => return e.into_response(),
     };
 
     // Get show name from metadata
@@ -1575,16 +1648,28 @@ async fn receiver_show_sessions_handler(
         .into_response()
 }
 
+/// Metadata of a show
+#[utoipa::path(
+    get,
+    path = "/api/show/{show_name}/metadata",
+    operation_id = "getShowMetadata",
+    tag = "shows",
+    params(
+        ("show_name" = String, Path, description = "Show name")
+    ),
+    responses(
+        (status = 200, description = "The metadata", body = Metadata),
+        (status = 404, description = "Show not found", body = String, content_type = "text/plain"),
+        (status = 503, description = "Database unavailable", body = String, content_type = "text/plain")
+    )
+)]
 async fn receiver_show_metadata_handler(
     State(state): State<StdArc<ReceiverAppState>>,
     Path(show_name): Path<String>,
 ) -> impl IntoResponse {
     let pool = match open_show_pg_pool(&state, &show_name).await {
         Ok(p) => p,
-        Err(e) => {
-            error!("Failed to open database for show '{}': {}", show_name, e);
-            return (StatusCode::NOT_FOUND, format!("Show not found: {}", e)).into_response();
-        }
+        Err(e) => return e.into_response(),
     };
 
     // Query all metadata fields using SeaQuery (PostgreSQL)
@@ -1633,7 +1718,8 @@ async fn receiver_show_metadata_handler(
         .await
         .ok()
         .flatten()
-        .map(|row| (row.get::<i64, _>(0), row.get::<i64, _>(1)))
+        // Both are NULL while the show has no segments
+        .and_then(|row| Some((row.get::<Option<i64>, _>(0)?, row.get::<Option<i64>, _>(1)?)))
         .unwrap_or((0, 0));
 
     let metadata_resp = Metadata {
@@ -1655,48 +1741,87 @@ async fn receiver_show_metadata_handler(
         .into_response()
 }
 
+/// First and last segment ID of a show
+#[utoipa::path(
+    get,
+    path = "/api/show/{show_name}/segments/range",
+    operation_id = "getShowSegmentRange",
+    tag = "shows",
+    params(
+        ("show_name" = String, Path, description = "Show name")
+    ),
+    responses(
+        (status = 200, description = "The segment IDs", body = SegmentRange),
+        (status = 404, description = "Show not found, or no segments found", body = String, content_type = "text/plain"),
+        (status = 500, description = "Database error", body = String, content_type = "text/plain"),
+        (status = 503, description = "Database unavailable", body = String, content_type = "text/plain")
+    )
+)]
 async fn receiver_show_segments_range_handler(
     State(state): State<StdArc<ReceiverAppState>>,
     Path(show_name): Path<String>,
 ) -> impl IntoResponse {
     let pool = match open_show_pg_pool(&state, &show_name).await {
         Ok(p) => p,
-        Err(e) => {
-            error!("Failed to open database for show '{}': {}", show_name, e);
-            return (StatusCode::NOT_FOUND, format!("Show not found: {}", e)).into_response();
-        }
+        Err(e) => return e.into_response(),
     };
 
-    match sqlx::query(&segments::select_min_max_id_pg())
-        .fetch_optional(&pool)
+    // Both are NULL while the show has no segments
+    match sqlx::query_as::<_, (Option<i64>, Option<i64>)>(&segments::select_min_max_id_pg())
+        .fetch_one(&pool)
         .await
     {
-        Ok(Some(row)) => {
-            let min: i64 = row.get(0);
-            let max: i64 = row.get(1);
+        Ok((Some(start_id), Some(end_id))) => (
+            StatusCode::OK,
+            [(header::CONTENT_TYPE, "application/json")],
+            serde_json::to_string(&SegmentRange { start_id, end_id }).unwrap(),
+        )
+            .into_response(),
+        Ok(_) => (StatusCode::NOT_FOUND, "No segments found").into_response(),
+        Err(e) => {
+            error!(
+                "Failed to query segment range for show '{}': {}",
+                show_name, e
+            );
             (
-                StatusCode::OK,
-                [(header::CONTENT_TYPE, "application/json")],
-                serde_json::to_string(&SegmentRange {
-                    start_id: min,
-                    end_id: max,
-                })
-                .unwrap(),
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("Database error: {}", e),
             )
                 .into_response()
         }
-        _ => (StatusCode::NOT_FOUND, "No segments found").into_response(),
     }
 }
 
 // HLS handlers for receiver mode
 
-#[derive(Deserialize)]
+#[derive(Deserialize, IntoParams)]
 struct ReceiverPlaylistParams {
+    /// First segment ID (default: 1)
+    #[param(nullable = false)]
     start_id: Option<i64>,
+    /// Last segment ID, inclusive (default: the show's last segment)
+    #[param(nullable = false)]
     end_id: Option<i64>,
 }
 
+/// HLS playlist of a show recorded in Opus
+#[utoipa::path(
+    get,
+    path = "/api/show/{show_name}/opus-playlist.m3u8",
+    operation_id = "getShowOpusPlaylist",
+    tag = "playback",
+    params(
+        ("show_name" = String, Path, description = "Show name"),
+        ReceiverPlaylistParams
+    ),
+    responses(
+        (status = 200, description = "The HLS playlist", body = String, content_type = "application/vnd.apple.mpegurl"),
+        (status = 400, description = "Invalid query parameter", body = String, content_type = "text/plain"),
+        (status = 404, description = "Show not found", body = String, content_type = "text/plain"),
+        (status = 500, description = "Database error", body = String, content_type = "text/plain"),
+        (status = 503, description = "Database unavailable", body = String, content_type = "text/plain")
+    )
+)]
 async fn receiver_opus_playlist_handler(
     State(state): State<StdArc<ReceiverAppState>>,
     Path(show_name): Path<String>,
@@ -1704,10 +1829,7 @@ async fn receiver_opus_playlist_handler(
 ) -> impl IntoResponse {
     let pool = match open_show_pg_pool(&state, &show_name).await {
         Ok(p) => p,
-        Err(e) => {
-            error!("Failed to open database for show '{}': {}", show_name, e);
-            return (StatusCode::NOT_FOUND, format!("Show not found: {}", e)).into_response();
-        }
+        Err(e) => return e.into_response(),
     };
 
     let sample_rate: u32 =
@@ -1786,6 +1908,34 @@ async fn receiver_opus_playlist_handler(
         .into_response()
 }
 
+/// Opus audio segment, as fMP4
+///
+/// `init.mp4` is the initialization segment, always sent whole.
+#[utoipa::path(
+    get,
+    path = "/api/show/{show_name}/opus-segment/{filename}",
+    operation_id = "getShowOpusSegment",
+    tag = "playback",
+    params(
+        ("show_name" = String, Path, description = "Show name"),
+        ("filename" = String, Path, description = "`init.mp4`, or `{segment_id}.m4s`", example = "1.m4s"),
+        ("Range" = Option<String>, Header, nullable = false, description = "A single byte range, as `bytes=start-end`, `bytes=start-` or `bytes=-length`; one that cannot be satisfied is ignored")
+    ),
+    responses(
+        (status = 200, description = "The whole segment", body = AudioBytes, content_type = "audio/mp4"),
+        (
+            status = 206,
+            description = "The requested byte range",
+            body = AudioBytes,
+            content_type = "audio/mp4",
+            headers(("Content-Range" = String, description = "`bytes start-end/total`"))
+        ),
+        (status = 400, description = "Invalid segment filename", body = String, content_type = "text/plain"),
+        (status = 404, description = "Show or segment not found", body = String, content_type = "text/plain"),
+        (status = 500, description = "Database error, or unreadable audio", body = String, content_type = "text/plain"),
+        (status = 503, description = "Database unavailable", body = String, content_type = "text/plain")
+    )
+)]
 async fn receiver_opus_segment_handler(
     State(state): State<StdArc<ReceiverAppState>>,
     Path((show_name, filename)): Path<(String, String)>,
@@ -1824,22 +1974,21 @@ async fn receiver_opus_segment_handler(
 
     let pool = match open_show_pg_pool(&state, &show_name).await {
         Ok(p) => p,
-        Err(e) => {
-            return (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                format!("Database error: {}", e),
-            )
-                .into_response();
-        }
+        Err(e) => return e.into_response(),
     };
 
     let audio_data: Vec<u8> =
         match sqlx::query_scalar::<_, Vec<u8>>(&segments::select_audio_by_id_pg(seg_id))
-            .fetch_one(&pool)
+            .fetch_optional(&pool)
             .await
         {
-            Ok(data) => data,
+            Ok(Some(data)) => data,
+            Ok(None) => return (StatusCode::NOT_FOUND, "Segment not found").into_response(),
             Err(e) => {
+                error!(
+                    "Failed to query segment {} for show '{}': {}",
+                    seg_id, show_name, e
+                );
                 return (
                     StatusCode::INTERNAL_SERVER_ERROR,
                     format!("Database error: {}", e),
@@ -1881,42 +2030,25 @@ async fn receiver_opus_segment_handler(
     let total_len = media_segment.len() as u64;
 
     // Handle Range requests
-    if let Some(range_header) = headers.get(header::RANGE)
-        && let Ok(range_str) = range_header.to_str()
-        && let Some(range) = range_str.strip_prefix("bytes=")
-    {
-        let parts: Vec<&str> = range.split('-').collect();
-        if parts.len() == 2 {
-            let start: u64 = parts[0].parse().unwrap_or(0);
-            let end: u64 = if parts[1].is_empty() {
-                total_len - 1
-            } else {
-                parts[1].parse().unwrap_or(total_len - 1).min(total_len - 1)
-            };
-            if start < total_len {
-                let range_data = media_segment[start as usize..=(end as usize)].to_vec();
-                return (
-                    StatusCode::PARTIAL_CONTENT,
-                    [
-                        (header::CONTENT_TYPE, HeaderValue::from_static("audio/mp4")),
-                        (
-                            header::CONTENT_RANGE,
-                            HeaderValue::from_str(&format!(
-                                "bytes {}-{}/{}",
-                                start, end, total_len
-                            ))
-                            .unwrap(),
-                        ),
-                        (
-                            header::CONTENT_LENGTH,
-                            HeaderValue::from_str(&(end - start + 1).to_string()).unwrap(),
-                        ),
-                    ],
-                    range_data,
-                )
-                    .into_response();
-            }
-        }
+    if let Some((start, end)) = requested_range(&headers, total_len) {
+        let range_data = media_segment[start as usize..=(end as usize)].to_vec();
+        return (
+            StatusCode::PARTIAL_CONTENT,
+            [
+                (header::CONTENT_TYPE, HeaderValue::from_static("audio/mp4")),
+                (
+                    header::CONTENT_RANGE,
+                    HeaderValue::from_str(&format!("bytes {}-{}/{}", start, end, total_len))
+                        .unwrap(),
+                ),
+                (
+                    header::CONTENT_LENGTH,
+                    HeaderValue::from_str(&(end - start + 1).to_string()).unwrap(),
+                ),
+            ],
+            range_data,
+        )
+            .into_response();
     }
 
     (
@@ -1933,6 +2065,24 @@ async fn receiver_opus_segment_handler(
         .into_response()
 }
 
+/// HLS playlist of a show recorded in AAC
+#[utoipa::path(
+    get,
+    path = "/api/show/{show_name}/playlist.m3u8",
+    operation_id = "getShowAacPlaylist",
+    tag = "playback",
+    params(
+        ("show_name" = String, Path, description = "Show name"),
+        ReceiverPlaylistParams
+    ),
+    responses(
+        (status = 200, description = "The HLS playlist", body = String, content_type = "application/vnd.apple.mpegurl"),
+        (status = 400, description = "Invalid query parameter", body = String, content_type = "text/plain"),
+        (status = 404, description = "Show not found", body = String, content_type = "text/plain"),
+        (status = 500, description = "Database error", body = String, content_type = "text/plain"),
+        (status = 503, description = "Database unavailable", body = String, content_type = "text/plain")
+    )
+)]
 async fn receiver_aac_playlist_handler(
     State(state): State<StdArc<ReceiverAppState>>,
     Path(show_name): Path<String>,
@@ -1940,10 +2090,7 @@ async fn receiver_aac_playlist_handler(
 ) -> impl IntoResponse {
     let pool = match open_show_pg_pool(&state, &show_name).await {
         Ok(p) => p,
-        Err(e) => {
-            error!("Failed to open database for show '{}': {}", show_name, e);
-            return (StatusCode::NOT_FOUND, format!("Show not found: {}", e)).into_response();
-        }
+        Err(e) => return e.into_response(),
     };
 
     let sample_rate: u32 =
@@ -2016,6 +2163,32 @@ async fn receiver_aac_playlist_handler(
         .into_response()
 }
 
+/// AAC audio segment
+#[utoipa::path(
+    get,
+    path = "/api/show/{show_name}/aac-segment/{filename}",
+    operation_id = "getShowAacSegment",
+    tag = "playback",
+    params(
+        ("show_name" = String, Path, description = "Show name"),
+        ("filename" = String, Path, description = "`{segment_id}.aac`", example = "1.aac"),
+        ("Range" = Option<String>, Header, nullable = false, description = "A single byte range, as `bytes=start-end`, `bytes=start-` or `bytes=-length`; one that cannot be satisfied is ignored")
+    ),
+    responses(
+        (status = 200, description = "The whole segment", body = AudioBytes, content_type = "audio/aac"),
+        (
+            status = 206,
+            description = "The requested byte range",
+            body = AudioBytes,
+            content_type = "audio/aac",
+            headers(("Content-Range" = String, description = "`bytes start-end/total`"))
+        ),
+        (status = 400, description = "Invalid segment filename", body = String, content_type = "text/plain"),
+        (status = 404, description = "Show or segment not found", body = String, content_type = "text/plain"),
+        (status = 500, description = "Database error", body = String, content_type = "text/plain"),
+        (status = 503, description = "Database unavailable", body = String, content_type = "text/plain")
+    )
+)]
 async fn receiver_aac_segment_handler(
     State(state): State<StdArc<ReceiverAppState>>,
     Path((show_name, filename)): Path<(String, String)>,
@@ -2028,19 +2201,21 @@ async fn receiver_aac_segment_handler(
 
     let pool = match open_show_pg_pool(&state, &show_name).await {
         Ok(p) => p,
-        Err(e) => {
-            error!("Failed to open database for show '{}': {}", show_name, e);
-            return (StatusCode::NOT_FOUND, format!("Show not found: {}", e)).into_response();
-        }
+        Err(e) => return e.into_response(),
     };
 
     let audio_data: Vec<u8> =
         match sqlx::query_scalar::<_, Vec<u8>>(&segments::select_audio_by_id_pg(seg_id))
-            .fetch_one(&pool)
+            .fetch_optional(&pool)
             .await
         {
-            Ok(data) => data,
+            Ok(Some(data)) => data,
+            Ok(None) => return (StatusCode::NOT_FOUND, "Segment not found").into_response(),
             Err(e) => {
+                error!(
+                    "Failed to query segment {} for show '{}': {}",
+                    seg_id, show_name, e
+                );
                 return (
                     StatusCode::INTERNAL_SERVER_ERROR,
                     format!("Database error: {}", e),
@@ -2052,42 +2227,25 @@ async fn receiver_aac_segment_handler(
     let total_len = audio_data.len() as u64;
 
     // Handle Range requests
-    if let Some(range_header) = headers.get(header::RANGE)
-        && let Ok(range_str) = range_header.to_str()
-        && let Some(range) = range_str.strip_prefix("bytes=")
-    {
-        let parts: Vec<&str> = range.split('-').collect();
-        if parts.len() == 2 {
-            let start: u64 = parts[0].parse().unwrap_or(0);
-            let end: u64 = if parts[1].is_empty() {
-                total_len - 1
-            } else {
-                parts[1].parse().unwrap_or(total_len - 1).min(total_len - 1)
-            };
-            if start < total_len {
-                let range_data = audio_data[start as usize..=(end as usize)].to_vec();
-                return (
-                    StatusCode::PARTIAL_CONTENT,
-                    [
-                        (header::CONTENT_TYPE, HeaderValue::from_static("audio/aac")),
-                        (
-                            header::CONTENT_RANGE,
-                            HeaderValue::from_str(&format!(
-                                "bytes {}-{}/{}",
-                                start, end, total_len
-                            ))
-                            .unwrap(),
-                        ),
-                        (
-                            header::CONTENT_LENGTH,
-                            HeaderValue::from_str(&(end - start + 1).to_string()).unwrap(),
-                        ),
-                    ],
-                    range_data,
-                )
-                    .into_response();
-            }
-        }
+    if let Some((start, end)) = requested_range(&headers, total_len) {
+        let range_data = audio_data[start as usize..=(end as usize)].to_vec();
+        return (
+            StatusCode::PARTIAL_CONTENT,
+            [
+                (header::CONTENT_TYPE, HeaderValue::from_static("audio/aac")),
+                (
+                    header::CONTENT_RANGE,
+                    HeaderValue::from_str(&format!("bytes {}-{}/{}", start, end, total_len))
+                        .unwrap(),
+                ),
+                (
+                    header::CONTENT_LENGTH,
+                    HeaderValue::from_str(&(end - start + 1).to_string()).unwrap(),
+                ),
+            ],
+            range_data,
+        )
+            .into_response();
     }
 
     (
@@ -2106,11 +2264,21 @@ async fn receiver_aac_segment_handler(
 
 // Sync control handlers
 
-#[derive(Serialize)]
+#[derive(Serialize, ToSchema)]
 struct SyncStatusResponse {
     in_progress: bool,
 }
 
+/// Whether a sync is in progress
+#[utoipa::path(
+    get,
+    path = "/api/sync/status",
+    operation_id = "getSyncStatus",
+    tag = "sync",
+    responses(
+        (status = 200, description = "The sync status", body = SyncStatusResponse)
+    )
+)]
 async fn receiver_sync_status_handler(
     State(state): State<StdArc<ReceiverAppState>>,
 ) -> impl IntoResponse {
@@ -2125,12 +2293,25 @@ async fn receiver_sync_status_handler(
     )
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, ToSchema)]
 struct SyncTriggerResponse {
     message: String,
     already_in_progress: bool,
 }
 
+/// Start a sync now
+///
+/// Answers at once; the sync runs in the background.
+#[utoipa::path(
+    post,
+    path = "/api/sync",
+    operation_id = "triggerSync",
+    tag = "sync",
+    responses(
+        (status = 202, description = "Sync started", body = SyncTriggerResponse),
+        (status = 409, description = "A sync is already in progress", body = SyncTriggerResponse)
+    )
+)]
 async fn receiver_trigger_sync_handler(
     State(state): State<StdArc<ReceiverAppState>>,
 ) -> impl IntoResponse {
@@ -2189,7 +2370,34 @@ async fn receiver_trigger_sync_handler(
         .into_response()
 }
 
-/// Estimate segment ID from timestamp for a given section (receiver mode - PostgreSQL)
+/// Estimate the segment at a timestamp
+///
+/// Interpolates linearly between the section's first and last segment.
+#[utoipa::path(
+    get,
+    path = "/api/show/{show_name}/session/{section_id}/estimate_segment",
+    operation_id = "estimateShowSegment",
+    tag = "shows",
+    params(
+        ("show_name" = String, Path, description = "Show name"),
+        ("section_id" = i64, Path, description = "Section ID, as listed by the show's sessions"),
+        EstimateSegmentParams
+    ),
+    responses(
+        (status = 200, description = "The estimated segment", body = EstimateSegmentResponse),
+        (
+            status = 400,
+            description = "Timestamp outside the section (JSON), or an invalid parameter (plain text)",
+            content(
+                (EstimateSegmentError = "application/json"),
+                (String = "text/plain")
+            )
+        ),
+        (status = 404, description = "Show or section not found, or the section has no segments", body = EstimateSegmentError),
+        (status = 500, description = "Database error", body = EstimateSegmentError),
+        (status = 503, description = "Database unavailable", body = EstimateSegmentError)
+    )
+)]
 async fn receiver_estimate_segment_handler(
     State(state): State<StdArc<ReceiverAppState>>,
     Path((show_name, section_id)): Path<(String, i64)>,
@@ -2197,13 +2405,12 @@ async fn receiver_estimate_segment_handler(
 ) -> impl IntoResponse {
     let pool = match open_show_pg_pool(&state, &show_name).await {
         Ok(p) => p,
-        Err(e) => {
-            error!("Failed to open database for show '{}': {}", show_name, e);
+        Err((status, error)) => {
             return (
-                StatusCode::NOT_FOUND,
+                status,
                 [(header::CONTENT_TYPE, "application/json")],
                 serde_json::to_string(&EstimateSegmentError {
-                    error: format!("Show not found: {}", e),
+                    error,
                     section_start_ms: None,
                     section_end_ms: None,
                 })
@@ -2336,4 +2543,97 @@ async fn receiver_estimate_segment_handler(
         .unwrap(),
     )
         .into_response()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn range(value: &'static str, total_len: u64) -> Option<(u64, u64)> {
+        let headers = HeaderMap::from_iter([(header::RANGE, HeaderValue::from_static(value))]);
+        requested_range(&headers, total_len)
+    }
+
+    #[test]
+    fn a_range_within_the_body_is_honoured() {
+        assert_eq!(range("bytes=2-5", 10), Some((2, 5)));
+        assert_eq!(range("bytes=2-", 10), Some((2, 9)));
+        assert_eq!(range("bytes=2-100", 10), Some((2, 9)));
+        assert_eq!(range("bytes=9-9", 10), Some((9, 9)));
+    }
+
+    #[test]
+    fn a_suffix_range_is_the_end_of_the_body() {
+        assert_eq!(range("bytes=-3", 10), Some((7, 9)));
+        assert_eq!(range("bytes=-10", 10), Some((0, 9)));
+        assert_eq!(range("bytes=-500", 10), Some((0, 9)));
+        assert_eq!(range("bytes=-0", 10), None);
+        assert_eq!(range("bytes=-3", 0), None);
+    }
+
+    #[test]
+    fn a_malformed_range_is_ignored() {
+        for value in ["bytes=-", "bytes=abc-5", "bytes=2-abc", "bytes=5", "bytes="] {
+            assert_eq!(range(value, 10), None, "{value}");
+        }
+        // Several ranges would need a multipart answer
+        assert_eq!(range("bytes=0-1,5-6", 10), None);
+    }
+
+    #[test]
+    fn a_range_that_cannot_be_satisfied_is_ignored() {
+        assert_eq!(range("bytes=5-2", 10), None);
+        assert_eq!(range("bytes=10-", 10), None);
+        assert_eq!(range("bytes=10-20", 10), None);
+        assert_eq!(range("bytes=0-", 0), None);
+        assert_eq!(range("bytes=1-2-3", 10), None);
+        assert_eq!(range("items=0-5", 10), None);
+        assert_eq!(requested_range(&HeaderMap::new(), 10), None);
+    }
+
+    /// The statuses of inspect's Opus and AAC endpoints for segment 1.
+    async fn inspect_segment_statuses(state: &StdArc<AppState>) -> [StatusCode; 2] {
+        let opus = opus_segment_handler(
+            State(state.clone()),
+            Path("1.m4s".to_string()),
+            HeaderMap::new(),
+        )
+        .await
+        .into_response();
+        let aac = aac_segment_handler(
+            State(state.clone()),
+            Path("1.aac".to_string()),
+            HeaderMap::new(),
+        )
+        .await
+        .into_response();
+        [opus.status(), aac.status()]
+    }
+
+    #[tokio::test]
+    async fn inspect_tells_a_missing_segment_from_a_failed_query() {
+        let (pool, _guard) = crate::db::create_test_connection_in_temporary_file()
+            .await
+            .unwrap();
+        crate::db::init_database_schema(&pool).await.unwrap();
+        let state = StdArc::new(AppState {
+            db_path: PathBuf::new(),
+            audio_format: "opus".to_string(),
+            pool: pool.clone(),
+        });
+
+        assert_eq!(
+            inspect_segment_statuses(&state).await,
+            [StatusCode::NOT_FOUND; 2]
+        );
+
+        sqlx::query("DROP TABLE segments")
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert_eq!(
+            inspect_segment_statuses(&state).await,
+            [StatusCode::INTERNAL_SERVER_ERROR; 2]
+        );
+    }
 }

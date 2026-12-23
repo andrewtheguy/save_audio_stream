@@ -7,6 +7,7 @@ use sqlx::postgres::{PgConnectOptions, PgPool, PgPoolOptions};
 use sqlx::{Executor, Row, Transaction};
 use std::future::Future;
 use std::str::FromStr;
+use std::time::Duration;
 use tokio::runtime::Runtime;
 
 use crate::queries::{ddl, metadata, sections, segments};
@@ -80,11 +81,36 @@ pub fn build_postgres_url(
     Ok(full_url)
 }
 
+/// How long to keep trying to connect: sqlx retries a server that refuses
+/// connections, which one that is starting up does
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// The same for a web request, whose client is waiting for the answer
+const WEB_REQUEST_CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
+
 /// Open a PostgreSQL connection pool
 pub async fn open_postgres_connection(
     base_url: &str,
     password: &str,
     database: &str,
+) -> Result<PgPool, DynError> {
+    open_pool(base_url, password, database, CONNECT_TIMEOUT).await
+}
+
+/// Open a PostgreSQL connection pool to answer a web request, giving up sooner
+pub async fn open_postgres_connection_for_web_request(
+    base_url: &str,
+    password: &str,
+    database: &str,
+) -> Result<PgPool, DynError> {
+    open_pool(base_url, password, database, WEB_REQUEST_CONNECT_TIMEOUT).await
+}
+
+async fn open_pool(
+    base_url: &str,
+    password: &str,
+    database: &str,
+    connect_timeout: Duration,
 ) -> Result<PgPool, DynError> {
     let full_url = build_postgres_url(base_url, password, database)?;
 
@@ -92,10 +118,22 @@ pub async fn open_postgres_connection(
 
     let pool = PgPoolOptions::new()
         .max_connections(5)
+        .acquire_timeout(connect_timeout)
         .connect_with(options)
         .await?;
 
     Ok(pool)
+}
+
+/// Whether opening a connection failed because the database does not exist,
+/// rather than because the server could not be used
+pub fn is_missing_database(error: &(dyn std::error::Error + Send + Sync + 'static)) -> bool {
+    // PostgreSQL error code 3D000 is "invalid_catalog_name"
+    error
+        .downcast_ref::<sqlx::Error>()
+        .and_then(sqlx::Error::as_database_error)
+        .and_then(|e| e.code())
+        .is_some_and(|code| code == "3D000")
 }
 
 /// Create a PostgreSQL database if it doesn't exist

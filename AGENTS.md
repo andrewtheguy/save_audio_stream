@@ -52,4 +52,9 @@ After a frontend change, rerun `cargo run` (or `cargo build`) before checking it
 ## Conventions
 
 - The package version lives only in `Cargo.toml` and `Cargo.lock`; bump it by editing `Cargo.toml` and running `cargo update --workspace`. `frontend/package.json` has no version field.
+- The receiver's OpenAPI document (`/api/openapi.json`) must match its API. In the same change as any receiver endpoint,
+  update the handler's `#[utoipa::path]` in `src/serve.rs`: parameters, descriptions, and every status code with its body
+  and content type. These are written by hand, so neither the compiler nor most tests notice a stale one. Register new
+  endpoints with `routes!` in `receiver_router`, never `.route`, and add them to `tests/receiver_openapi_test.rs` and the
+  README's endpoint tables. The `record` and `inspect` servers have no such document.
 - Use `tmp/` for temporary files (gitignored).
