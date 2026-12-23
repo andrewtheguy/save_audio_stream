@@ -48,6 +48,7 @@ This tool is designed for scenarios where you need to:
 - **Recording Mode**: Capture Shoutcast/Icecast streams with automatic reconnection
 - **Receiver Mode**: Sync recordings from remote server with resumable transfers (PostgreSQL backend)
 - **Web UI**: Browse and play back synced audio in browser (HLS streaming)
+- **Lock Screen and Headset Controls**: Play, pause, skip and scrub from the phone's lock screen, headsets and cars
 - **Gapless Playback**: Seamless audio across split segments
 - SQLite storage for recording, PostgreSQL for receiver/sync
 - Supports MP3 and AAC input, re-encodes to Opus (recommended), WAV, or — in a build with the `aac` feature — AAC
