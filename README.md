@@ -673,7 +673,7 @@ Open `http://localhost:5173`. Vite serves the frontend sources and proxies
 `bacon` in the repository root to rebuild whenever a Rust file changes, or
 `bacon check` to only type-check.
 
-Checks, which CI (`.github/workflows/ci.yml`) runs too:
+Checks, which CI (`.github/workflows/ci.yml`) runs too when started by hand (`gh workflow run ci.yml --ref <branch>`):
 
 ```bash
 cargo fmt --all --check
