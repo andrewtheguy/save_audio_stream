@@ -1,6 +1,6 @@
 # AI Agent Instructions
 
-The project is not finalized yet: no backward compatibility or migration path for any update, SQLite included, to avoid unnecessary complexity. The exception is the PostgreSQL database, which holds data in its final form for long-term use.
+Strict no backward compatibility or migration path for any update, SQLite included, to avoid unnecessary complexity. The exception is the PostgreSQL database, which holds data in its final form for long-term use.
 
 ## Project layout
 
