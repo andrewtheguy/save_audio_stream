@@ -674,12 +674,11 @@ pub async fn validate_fencing_token_pg(
     lease_name: &str,
     expected_token: i64,
 ) -> Result<(), DynError> {
-    let current_token: Option<i64> = sqlx::query_scalar(
-        r#"SELECT fencing_token FROM leases WHERE name = $1"#,
-    )
-    .bind(lease_name)
-    .fetch_optional(pool)
-    .await?;
+    let current_token: Option<i64> =
+        sqlx::query_scalar(r#"SELECT fencing_token FROM leases WHERE name = $1"#)
+            .bind(lease_name)
+            .fetch_optional(pool)
+            .await?;
 
     match current_token {
         Some(token) if token == expected_token => Ok(()),
