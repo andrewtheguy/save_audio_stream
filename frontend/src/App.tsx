@@ -422,6 +422,7 @@ function ShowDetail({
           formatDuration={formatDuration}
           formatDateWithTimeRange={formatDateWithTimeRange}
           showName={showName}
+          title={data.name}
         />
 
         {totalSessions === 0 ? (
@@ -634,6 +635,7 @@ function InspectView() {
           onGoToSession={handleGoToActiveSession}
           formatDuration={formatDuration}
           formatDateWithTimeRange={formatDateWithTimeRange}
+          title={data.name}
         />
 
         {data.sessions.length === 0 ? (

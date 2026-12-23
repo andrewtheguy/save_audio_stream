@@ -1,6 +1,7 @@
 import Hls from "hls.js";
 import type React from "react";
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
+import { useMediaSession } from "../hooks/useMediaSession";
 
 interface AudioPlayerProps {
   format: string;
@@ -11,6 +12,9 @@ interface AudioPlayerProps {
   sectionId: number;
   initialTime?: number;
   showName?: string | null;
+  // Shown in the OS media controls
+  title: string;
+  subtitle: string;
 }
 
 // Time mode enum
@@ -41,6 +45,11 @@ function formatTimestampTimeOnly(timestampMs: number): string {
   return date.toLocaleTimeString();
 }
 
+// A pause, or a new source, while play() is still waiting for data rejects it; nothing failed
+function isPlayInterrupted(err: unknown): boolean {
+  return err instanceof DOMException && err.name === "AbortError";
+}
+
 export function AudioPlayer({
   format,
   startId,
@@ -50,6 +59,8 @@ export function AudioPlayer({
   sectionId,
   initialTime,
   showName,
+  title,
+  subtitle,
 }: AudioPlayerProps) {
   const audioRef = useRef<HTMLAudioElement>(null);
   const hlsRef = useRef<Hls | null>(null);
@@ -279,7 +290,8 @@ export function AudioPlayer({
 
       // Restore play state
       if (wasPlayingRef.current) {
-        audio.play().catch((err) => {
+        audio.play().catch((err: unknown) => {
+          if (isPlayInterrupted(err)) return;
           console.error("Failed to resume playback after reload:", err);
           setError("Failed to resume playback");
         });
@@ -396,35 +408,35 @@ export function AudioPlayer({
     };
   }, [streamUrl, hlsReloadKey]);
 
-  const togglePlayPause = () => {
-    if (!audioRef.current) return;
+  const pause = () => audioRef.current?.pause();
 
-    if (isPlaying) {
-      audioRef.current.pause();
-    } else {
-      // For fatal errors, trigger a full HLS reload
-      if (error && !error.includes("retrying")) {
-        // Save current position for restore after reload
-        savedPositionRef.current = audioRef.current.currentTime;
-        wasPlayingRef.current = false; // Don't auto-play, user needs to click play again
+  const play = () => {
+    // The OS can ask while already playing; no event would then clear the loading state
+    if (!audioRef.current || isPlaying) return;
 
-        setError(null);
-        retryCountRef.current = 0;
-        setIsLoading(true);
+    // For fatal errors, trigger a full HLS reload
+    if (error && !error.includes("retrying")) {
+      // Save current position for restore after reload
+      savedPositionRef.current = audioRef.current.currentTime;
+      wasPlayingRef.current = false; // Don't auto-play, user needs to click play again
 
-        // Trigger full HLS reload
-        setHlsReloadKey((k) => k + 1);
-        return;
-      }
-
+      setError(null);
+      retryCountRef.current = 0;
       setIsLoading(true);
-      audioRef.current.play().catch((err: unknown) => {
-        console.error("Play error:", err);
-        setError("Failed to play audio");
-        setIsLoading(false);
-        setIsPlaying(false);
-      });
+
+      // Trigger full HLS reload
+      setHlsReloadKey((k) => k + 1);
+      return;
     }
+
+    setIsLoading(true);
+    audioRef.current.play().catch((err: unknown) => {
+      if (isPlayInterrupted(err)) return;
+      console.error("Play error:", err);
+      setError("Failed to play audio");
+      setIsLoading(false);
+      setIsPlaying(false);
+    });
   };
 
   const handleSeek = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -441,15 +453,27 @@ export function AudioPlayer({
     setVolume(vol);
   };
 
-  const skipBackward = () => {
-    if (!audioRef.current) return;
-    audioRef.current.currentTime = Math.max(0, audioRef.current.currentTime - 15);
+  const seekTo = (seconds: number) => {
+    // Without a duration there is no stream loaded to seek in
+    if (!audioRef.current || !(duration > 0)) return;
+    const time = Math.max(0, Math.min(seconds, duration));
+    audioRef.current.currentTime = time;
+    setCurrentTime(time);
   };
 
-  const skipForward = () => {
-    if (!audioRef.current) return;
-    audioRef.current.currentTime = Math.min(duration, audioRef.current.currentTime + 30);
-  };
+  const seekBy = (seconds: number) => seekTo((audioRef.current?.currentTime ?? 0) + seconds);
+
+  useMediaSession({
+    audioRef,
+    title,
+    artist: subtitle,
+    isPlaying,
+    duration,
+    onPlay: play,
+    onPause: pause,
+    onSeekBy: seekBy,
+    onSeekTo: seekTo,
+  });
 
   // Cycle through time modes: hour -> absolute -> relative -> hour
   const cycleTimeMode = () => {
@@ -713,7 +737,7 @@ export function AudioPlayer({
         <div className="controls-center">
           <button
             className="skip-btn"
-            onClick={skipBackward}
+            onClick={() => seekBy(-15)}
             aria-label="Rewind 15 seconds"
             title="Rewind 15 seconds"
           >
@@ -722,7 +746,7 @@ export function AudioPlayer({
 
           <button
             className="play-pause-btn"
-            onClick={togglePlayPause}
+            onClick={isPlaying ? pause : play}
             aria-label={isPlaying ? "Pause" : "Play"}
           >
             {isLoading ? "⏳" : isPlaying ? "⏸" : "▶"}
@@ -730,7 +754,7 @@ export function AudioPlayer({
 
           <button
             className="skip-btn"
-            onClick={skipForward}
+            onClick={() => seekBy(30)}
             aria-label="Forward 30 seconds"
             title="Forward 30 seconds"
           >
