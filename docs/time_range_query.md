@@ -15,10 +15,12 @@ All examples use receiver mode paths. For inspect mode, remove the `/show/{show_
 
 | Endpoint | Purpose |
 |----------|---------|
-| `GET /api/show/{show}/sessions?start_ts=X&end_ts=Y&sort_desc=true` | List sessions in a time window (timestamps in ms) |
+| `GET /api/show/{show}/sessions?end_ts=Y&sort_desc=true` | List sessions that started before a time, newest first (timestamps in ms) |
 | `GET /api/show/{show}/session/{section_id}/estimate_segment?timestamp_ms=N` | Map a wall-clock timestamp to a segment ID |
 | `GET /api/show/{show}/opus-playlist.m3u8?start_id=X&end_id=Y` | HLS playlist (Opus format) for a segment range |
 | `GET /api/show/{show}/playlist.m3u8?start_id=X&end_id=Y` | HLS playlist (AAC format) for a segment range |
+
+`/sessions` filters on when a session **starts** (`start_ts` <= start < `end_ts`), not on whether it overlaps the window. A session that was already recording at the start of your range begins before it, so passing your desired start as `start_ts` leaves that session out. Query with `end_ts` only, then keep the sessions that end after your desired start.
 
 ## Simple Case: No Gaps
 
@@ -26,17 +28,16 @@ If your desired time range falls within a single session, you need one `estimate
 
 **Example: Get 4:00 PM to 6:15 PM on 4/5/2026 for show `am1430`**
 
-### Step 1: Find sessions for that day
+### Step 1: Find the session
 
-Convert start/end of day to Unix milliseconds and query sessions:
+Convert the end of your range to Unix milliseconds and query the sessions that started before it:
 
 ```bash
-# 4/5/2026 00:00:00 PDT = 1775548800000 ms
-# 4/6/2026 00:00:00 PDT = 1775635200000 ms
-curl "https://example.com/api/show/am1430/sessions?start_ts=1775548800000&end_ts=1775635200000"
+# 4/5/2026 6:15 PM PDT = 1775438100000 ms
+curl "https://example.com/api/show/am1430/sessions?end_ts=1775438100000&sort_desc=true"
 ```
 
-Response (simplified):
+Response (simplified, older sessions left out):
 ```json
 {
   "name": "am1430",
@@ -57,19 +58,19 @@ One session covers 7:00 AM to 11:12 PM — our 4pm-6:15pm range fits entirely wi
 ### Step 2: Estimate segment IDs for start and end times
 
 ```bash
-# 4:00 PM PDT = 1775584800000 ms
-curl "https://example.com/api/show/am1430/session/1775397601141804/estimate_segment?timestamp_ms=1775584800000"
-# Returns: {"estimated_segment_id": 3252, ...}
+# 4:00 PM PDT = 1775430000000 ms
+curl "https://example.com/api/show/am1430/session/1775397601141804/estimate_segment?timestamp_ms=1775430000000"
+# Returns: {"estimated_segment_id": 27320, ...}
 
-# 6:15 PM PDT = 1775592900000 ms
-curl "https://example.com/api/show/am1430/session/1775397601141804/estimate_segment?timestamp_ms=1775592900000"
-# Returns: {"estimated_segment_id": 4062, ...}
+# 6:15 PM PDT = 1775438100000 ms
+curl "https://example.com/api/show/am1430/session/1775397601141804/estimate_segment?timestamp_ms=1775438100000"
+# Returns: {"estimated_segment_id": 28130, ...}
 ```
 
 ### Step 3: Build HLS URL
 
 ```
-/api/show/am1430/opus-playlist.m3u8?start_id=3252&end_id=4062
+/api/show/am1430/opus-playlist.m3u8?start_id=27320&end_id=28130
 ```
 
 This gives you approximately 2 hours 15 minutes of audio.
@@ -90,17 +91,16 @@ Session B: 10:49:25 PM - 11:22:35 PM  (segments 5290-5488)
 Session C: 11:22:37 PM - 12:00:37 AM  (segments 5489-5717)
 ```
 
-### Step 1: Find sessions that overlap your time range
+### Step 1: Find the sessions that started before your end time
 
 ```bash
-# 4/1/2026 10:00 PM PDT = 1775106000000 ms
-# 4/2/2026 00:00 AM PDT = 1775113200000 ms (or use 11:50 PM = 1775112600000)
-curl "https://example.com/api/show/am1430/sessions?start_ts=1775106000000&end_ts=1775112600000"
+# 4/1/2026 11:50 PM PDT = 1775112600000 ms
+curl "https://example.com/api/show/am1430/sessions?end_ts=1775112600000&sort_desc=true"
 ```
 
 ### Step 2: Identify which sessions overlap your desired range
 
-Compare each session's time boundaries against your desired range:
+Compare each session's time boundaries against your desired range (10:00 PM PDT = 1775106000000 ms):
 
 | Session | Start | End (start + duration) | Overlaps 10pm-11:50pm? |
 |---------|-------|------------------------|------------------------|
@@ -143,7 +143,8 @@ The gaps (39 seconds and 2 seconds) represent periods where no audio was recorde
 ```
 Given: show_name, desired_start_ms, desired_end_ms
 
-1. GET /api/show/{show}/sessions?start_ts={desired_start_ms}&end_ts={desired_end_ms}
+1. GET /api/show/{show}/sessions?end_ts={desired_end_ms}
+   (no start_ts: it would leave out a session already recording at desired_start_ms)
 
 2. For each session that overlaps [desired_start_ms, desired_end_ms]:
    a. Compute session_end_ms = session.timestamp_ms + session.duration_ms
@@ -164,5 +165,6 @@ Given: show_name, desired_start_ms, desired_end_ms
 
 - `estimate_segment` uses linear interpolation — the returned segment ID is approximate but generally accurate to within a few seconds.
 - If `timestamp_ms` falls outside a session's boundaries, the API returns a `400` error with the session's actual `section_start_ms` and `section_end_ms`.
+- Segments removed by retention are left out of a playlist without an error. If none of the range is left, the API returns a `404`. `GET /api/show/{show}/segments/range` gives the IDs that still exist.
 - Timestamps are Unix milliseconds. Convert local times to UTC before querying.
 - For AAC format, replace `opus-playlist.m3u8` with `playlist.m3u8` and `opus-segment` with `aac-segment`.
