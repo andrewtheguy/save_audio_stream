@@ -282,6 +282,7 @@ function ShowDetail({
   const { handleGoToActiveSession } = useSessionNavigation({
     activeSession,
     sessions: data?.sessions || [],
+    loading,
     dateFilter,
     pageSize,
     setDateFilter,
@@ -563,6 +564,7 @@ function InspectView() {
   const { handleGoToActiveSession } = useSessionNavigation({
     activeSession,
     sessions: data?.sessions || [],
+    loading,
     dateFilter,
     pageSize,
     setDateFilter,
