@@ -50,6 +50,8 @@ dirs = "5"
 # read Cargo's private output. `mime-guess` names each file's content type from
 # its extension.
 rust-embed = { version = "8", features = ["debug-embed", "interpolate-folder-path", "mime-guess"] }
+utoipa = { version = "6", features = ["axum_extras"] }
+utoipa-axum = "0.3"
 
 [build-dependencies]
 anyhow = "1"

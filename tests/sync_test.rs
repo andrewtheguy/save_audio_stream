@@ -60,6 +60,10 @@
 //! - `test_lease_acquire_expired`: Acquiring an expired lease succeeds and increments token
 //! - `test_lease_blocked_by_active_holder`: Cannot acquire a lease held by another active holder
 //! - `test_fencing_token_validation`: validate_fencing_token_pg accepts matching and rejects stale tokens
+//! - `test_receiver_serves_show_without_segments`: The receiver answers for a show that has no segments yet
+//! - `test_receiver_lists_shows`: The receiver lists its shows by name, each with its own format
+//! - `test_receiver_error_statuses`: The receiver tells what is missing (404) from what failed (500)
+//! - `test_receiver_audio_byte_ranges`: The receiver's audio endpoints honour a byte range, from either end, and ignore a backwards one
 
 use axum::{
     Json, Router,
@@ -2022,4 +2026,237 @@ async fn test_fencing_token_validation() {
     release_lease_pg(&pool, lease, "holder-b").await.unwrap();
     pool.close().await;
     drop_lease_test_db(&postgres_url, &password, db_name).await;
+}
+
+/// Create an empty show database, as a receiver has before the first segment
+/// arrives, and serve it. Returns the URL of the show's endpoints.
+async fn start_receiver_with_empty_show(
+    postgres_url: &str,
+    password: &str,
+    show_name: &str,
+) -> (String, sqlx::postgres::PgPool) {
+    use save_audio_stream::serve::{ReceiverAppState, receiver_router};
+
+    drop_test_database(postgres_url, password, show_name).await;
+    let pool = db_postgres::open_postgres_connection_create_if_needed(
+        postgres_url,
+        password,
+        &save_audio_stream::sync::get_pg_database_name(TEST_DATABASE_PREFIX, show_name),
+    )
+    .await
+    .unwrap();
+    db_postgres::init_database_schema_pg(&pool).await.unwrap();
+    db_postgres::insert_metadata_pg(&pool, "name", show_name)
+        .await
+        .unwrap();
+
+    let app = receiver_router(Arc::new(ReceiverAppState {
+        config: create_test_sync_config(
+            "http://127.0.0.1:1".to_string(),
+            postgres_url.to_string(),
+            Some(vec![show_name.to_string()]),
+            100,
+            show_name,
+        ),
+        password: password.to_string(),
+        sync_in_progress: false.into(),
+    }));
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    (format!("http://{address}/api/show/{show_name}"), pool)
+}
+
+#[tokio::test]
+#[ignore] // Requires PostgreSQL: TEST_POSTGRES_URL and TEST_POSTGRES_PASSWORD
+async fn test_receiver_serves_show_without_segments() {
+    let (postgres_url, password) = get_test_postgres_config()
+        .expect("TEST_POSTGRES_URL and TEST_POSTGRES_PASSWORD must be set");
+    let show_name = "test_receiver_no_segments";
+    let (show_url, pool) =
+        start_receiver_with_empty_show(&postgres_url, &password, show_name).await;
+
+    let range = reqwest::get(format!("{show_url}/segments/range"))
+        .await
+        .expect("the range of an empty show should be answered");
+    assert_eq!(range.status(), 404);
+
+    let metadata = reqwest::get(format!("{show_url}/metadata"))
+        .await
+        .expect("the metadata of an empty show should be answered");
+    assert_eq!(metadata.status(), 200);
+    let metadata: serde_json::Value = metadata.json().await.unwrap();
+    assert_eq!(metadata["name"], show_name);
+    assert_eq!(metadata["min_id"], 0);
+    assert_eq!(metadata["max_id"], 0);
+
+    pool.close().await;
+    drop_test_database(&postgres_url, &password, show_name).await;
+}
+
+#[tokio::test]
+#[ignore] // Requires PostgreSQL: TEST_POSTGRES_URL and TEST_POSTGRES_PASSWORD
+async fn test_receiver_audio_byte_ranges() {
+    let (postgres_url, password) = get_test_postgres_config()
+        .expect("TEST_POSTGRES_URL and TEST_POSTGRES_PASSWORD must be set");
+    let show_name = "test_receiver_byte_ranges";
+    let (show_url, pool) =
+        start_receiver_with_empty_show(&postgres_url, &password, show_name).await;
+
+    // One Opus packet of 10 bytes, after its 2-byte little-endian length. The
+    // AAC endpoint serves the same stored bytes as they are.
+    let audio: Vec<u8> = [&[10u8, 0][..], &[7u8; 10][..]].concat();
+    db_postgres::insert_section_pg(&pool, 1, 1000)
+        .await
+        .unwrap();
+    db_postgres::insert_segment_with_id_pg(&pool, 1, 1000, 1, &audio, 1, 960)
+        .await
+        .unwrap();
+
+    let client = reqwest::Client::new();
+    for path in ["opus-segment/1.m4s", "aac-segment/1.aac"] {
+        let url = format!("{show_url}/{path}");
+        let whole = reqwest::get(&url).await.unwrap().bytes().await.unwrap();
+
+        let part = client
+            .get(&url)
+            .header("Range", "bytes=2-5")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(part.status(), 206, "{path}");
+        assert_eq!(
+            part.headers()["content-range"],
+            format!("bytes 2-5/{}", whole.len()),
+            "{path}"
+        );
+        assert_eq!(part.bytes().await.unwrap(), whole.slice(2..=5), "{path}");
+
+        let suffix = client
+            .get(&url)
+            .header("Range", "bytes=-3")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(suffix.status(), 206, "{path}");
+        assert_eq!(
+            suffix.bytes().await.unwrap(),
+            whole.slice(whole.len() - 3..),
+            "{path}"
+        );
+
+        let backwards = client
+            .get(&url)
+            .header("Range", "bytes=5-2")
+            .send()
+            .await
+            .unwrap_or_else(|e| panic!("{path} should answer a backwards range: {e}"));
+        assert_eq!(backwards.status(), 200, "{path}");
+        assert_eq!(backwards.bytes().await.unwrap(), whole, "{path}");
+    }
+
+    pool.close().await;
+    drop_test_database(&postgres_url, &password, show_name).await;
+}
+
+#[tokio::test]
+#[ignore] // Requires PostgreSQL: TEST_POSTGRES_URL and TEST_POSTGRES_PASSWORD
+async fn test_receiver_error_statuses() {
+    let (postgres_url, password) = get_test_postgres_config()
+        .expect("TEST_POSTGRES_URL and TEST_POSTGRES_PASSWORD must be set");
+    let show_name = "test_receiver_statuses";
+    let (show_url, pool) =
+        start_receiver_with_empty_show(&postgres_url, &password, show_name).await;
+    let paths = ["opus-segment/1.m4s", "aac-segment/1.aac", "segments/range"];
+    let statuses = async |show_url: &str| -> Vec<(&str, u16)> {
+        let mut statuses = Vec::new();
+        for path in paths {
+            let response = reqwest::get(format!("{show_url}/{path}")).await.unwrap();
+            statuses.push((path, response.status().as_u16()));
+        }
+        statuses
+    };
+
+    // The show has no segments
+    assert_eq!(statuses(&show_url).await, paths.map(|path| (path, 404)));
+
+    // There is no such show
+    let no_show = show_url.replace(show_name, "test_receiver_no_such_show");
+    assert_eq!(statuses(&no_show).await, paths.map(|path| (path, 404)));
+
+    // The query fails
+    sqlx::query("DROP TABLE segments CASCADE")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(statuses(&show_url).await, paths.map(|path| (path, 500)));
+
+    pool.close().await;
+    drop_test_database(&postgres_url, &password, show_name).await;
+}
+
+#[tokio::test]
+#[ignore] // Requires PostgreSQL: TEST_POSTGRES_URL and TEST_POSTGRES_PASSWORD
+async fn test_receiver_lists_shows() {
+    use save_audio_stream::serve::{ReceiverAppState, receiver_router};
+
+    let (postgres_url, password) = get_test_postgres_config()
+        .expect("TEST_POSTGRES_URL and TEST_POSTGRES_PASSWORD must be set");
+    let formats = [
+        ("test_receiver_list_b", "aac"),
+        ("test_receiver_list_a", "opus"),
+    ];
+    for (show_name, format) in formats {
+        drop_test_database(&postgres_url, &password, show_name).await;
+        let pool = db_postgres::open_postgres_connection_create_if_needed(
+            &postgres_url,
+            &password,
+            &save_audio_stream::sync::get_pg_database_name(TEST_DATABASE_PREFIX, show_name),
+        )
+        .await
+        .unwrap();
+        db_postgres::init_database_schema_pg(&pool).await.unwrap();
+        db_postgres::insert_metadata_pg(&pool, "audio_format", format)
+            .await
+            .unwrap();
+        pool.close().await;
+    }
+
+    let app = receiver_router(Arc::new(ReceiverAppState {
+        config: create_test_sync_config(
+            "http://127.0.0.1:1".to_string(),
+            postgres_url.clone(),
+            Some(vec![
+                "test_receiver_list_c_never_synced".to_string(),
+                formats[0].0.to_string(),
+                formats[1].0.to_string(),
+            ]),
+            100,
+            "test_receiver_lists_shows",
+        ),
+        password: password.clone(),
+        sync_in_progress: false.into(),
+    }));
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+    let shows: serde_json::Value = reqwest::get(format!("http://{address}/api/shows"))
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(
+        shows,
+        serde_json::json!({"shows": [
+            {"name": "test_receiver_list_a", "audio_format": "opus"},
+            {"name": "test_receiver_list_b", "audio_format": "aac"},
+            {"name": "test_receiver_list_c_never_synced", "audio_format": null},
+        ]})
+    );
+
+    for (show_name, _) in formats {
+        drop_test_database(&postgres_url, &password, show_name).await;
+    }
 }
