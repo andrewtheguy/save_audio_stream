@@ -11,6 +11,12 @@ on:
           - macos-latest
         default: macvm
 
+# The tag comes from Cargo.toml inside the run, so serialize all releases: a
+# queued run then sees the tag the previous one created and stops.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
 permissions:
   contents: write
   packages: write
@@ -92,6 +98,8 @@ jobs:
       - uses: actions/checkout@v7
 
       - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: frontend/package.json
 
       - name: Build frontend
         run: cd frontend && bun install --frozen-lockfile && bun run build
@@ -190,7 +198,7 @@ jobs:
         uses: Swatinem/rust-cache@v2
 
       - name: Build release binary
-        run: cargo build --release
+        run: cargo build --release --locked
 
       - name: Smoke test the binary
         run: |

@@ -50,7 +50,7 @@ echo ">> building release binary"
 # features only, so no artifact has the `aac` feature's encoder. A C compiler is
 # still needed for the other vendored C (SQLite, and AWS-LC for rustls); every CI runner
 # has one.
-cargo build --release
+cargo build --release --locked
 
 echo ">> assembling ${pkg}"
 mkdir -p "$root/bin" "$root/share/doc/save_audio_stream"
