@@ -21,6 +21,8 @@ PG_IMAGE="docker.io/library/postgres:17-alpine"
 pg_port="${TEST_POSTGRES_PORT:-55433}"
 container_runtime=""
 scratch="$(mktemp -d)"
+# A relative TMPDIR gives a relative path, which the cd below would break.
+[[ "$scratch" == /* ]] || scratch="${PWD}/${scratch}"
 cid_file="${scratch}/postgres.cid"
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
