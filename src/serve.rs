@@ -174,7 +174,7 @@ pub fn inspect_audio(
         println!("Endpoints:");
         if audio_format == "opus" {
             println!("  GET /api/opus-playlist.m3u8?start_id=<N>&end_id=<N>  - HLS/fMP4 playlist");
-            println!("  GET /api/opus-segment/:id.m4s  - fMP4 audio segment");
+            println!("  GET /api/opus-segment/:id.m4s?start_sample=<N>  - fMP4 audio segment");
         } else if audio_format == "aac" {
             println!("  GET /api/playlist.m3u8?start_id=<N>&end_id=<N>  - HLS playlist");
             println!("  GET /api/aac-segment/:id.aac  - AAC audio segment");
