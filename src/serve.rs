@@ -7,7 +7,7 @@ use axum::{
 };
 use log::error;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use sqlx::Row;
 use sqlx::postgres::PgPool;
 use sqlx::sqlite::SqlitePool;
@@ -70,6 +70,32 @@ fn requested_range(headers: &HeaderMap, total_len: u64) -> Option<(u64, u64)> {
 /// it was deleted or never recorded. Players cannot use an empty playlist.
 fn no_segments_in_range() -> Response {
     (StatusCode::NOT_FOUND, "No segments in this range").into_response()
+}
+
+/// Playlist entries for Opus `(id, duration_samples)` segments, served from `segment_url`.
+///
+/// Each link carries where its segment starts in this playlist. A segment does
+/// not know that itself: the ones before it can have any length, as the last
+/// one of a session is usually shorter.
+fn opus_playlist_entries(segment_url: &str, segments: &[(i64, i64)], sample_rate: u32) -> String {
+    let mut entries = String::new();
+    let mut start_sample = 0;
+    for (seg_id, duration_samples) in segments {
+        let duration = *duration_samples as f64 / sample_rate as f64;
+        entries.push_str(&format!("#EXTINF:{:.3},\n", duration));
+        entries.push_str(&format!(
+            "{segment_url}/{seg_id}.m4s?start_sample={start_sample}\n"
+        ));
+        start_sample += duration_samples;
+    }
+    entries
+}
+
+#[derive(Deserialize, IntoParams)]
+struct OpusSegmentParams {
+    /// Where the segment starts in its playlist, in 48 kHz samples, as the playlist's links give it. Required, except for `init.mp4`
+    #[param(nullable = false)]
+    start_sample: Option<u64>,
 }
 
 // State for audio serving handlers
@@ -148,7 +174,7 @@ pub fn inspect_audio(
         println!("Endpoints:");
         if audio_format == "opus" {
             println!("  GET /api/opus-playlist.m3u8?start_id=<N>&end_id=<N>  - HLS/fMP4 playlist");
-            println!("  GET /api/opus-segment/:id.m4s  - fMP4 audio segment");
+            println!("  GET /api/opus-segment/:id.m4s?start_sample=<N>  - fMP4 audio segment");
         } else if audio_format == "aac" {
             println!("  GET /api/playlist.m3u8?start_id=<N>&end_id=<N>  - HLS playlist");
             println!("  GET /api/aac-segment/:id.aac  - AAC audio segment");
@@ -473,7 +499,7 @@ async fn opus_hls_playlist_handler(
 
     let mut playlist = String::from("#EXTM3U\n#EXT-X-VERSION:7\n");
     let mut max_duration = 0.0f64;
-    let mut segment_durations = Vec::new();
+    let mut segment_list = Vec::new();
 
     for row in rows {
         let seg_id: i64 = row.get(0);
@@ -484,7 +510,7 @@ async fn opus_hls_playlist_handler(
             max_duration = duration;
         }
 
-        segment_durations.push((seg_id, duration));
+        segment_list.push((seg_id, duration_samples));
     }
 
     playlist.push_str(&format!("#EXT-X-MEDIA-SEQUENCE:{}\n", start_id));
@@ -496,10 +522,11 @@ async fn opus_hls_playlist_handler(
     ));
     playlist.push_str("#EXT-X-MAP:URI=\"/api/opus-segment/init.mp4\"\n");
 
-    for (seg_id, duration) in segment_durations {
-        playlist.push_str(&format!("#EXTINF:{:.3},\n", duration));
-        playlist.push_str(&format!("/api/opus-segment/{}.m4s\n", seg_id));
-    }
+    playlist.push_str(&opus_playlist_entries(
+        "/api/opus-segment",
+        &segment_list,
+        sample_rate,
+    ));
 
     playlist.push_str("#EXT-X-ENDLIST\n");
 
@@ -515,6 +542,7 @@ async fn opus_hls_playlist_handler(
 async fn opus_segment_handler(
     State(state): State<StdArc<AppState>>,
     Path(filename): Path<String>,
+    Query(params): Query<OpusSegmentParams>,
     headers: HeaderMap,
 ) -> impl IntoResponse {
     // Handle init segment request
@@ -557,6 +585,9 @@ async fn opus_segment_handler(
             return (StatusCode::BAD_REQUEST, "Invalid segment filename").into_response();
         }
     };
+    let Some(start_sample) = params.start_sample else {
+        return (StatusCode::BAD_REQUEST, "Missing start_sample").into_response();
+    };
 
     let pool = &state.pool;
 
@@ -591,15 +622,10 @@ async fn opus_segment_handler(
     let track_id = 1u32;
     let samples_per_packet = 960u32; // 20ms at 48kHz
 
-    // Calculate base media decode time (for simplicity, use segment_id * average_duration)
-    // In a real implementation, you might want to track cumulative time
-    let base_media_decode_time =
-        ((seg_id - 1) as u64) * (opus_packets.len() as u64 * samples_per_packet as u64);
-
     let media_segment = match generate_media_segment(
         seg_id as u32,
         track_id,
-        base_media_decode_time,
+        start_sample,
         &opus_packets,
         timescale,
         samples_per_packet,
@@ -1173,8 +1199,6 @@ async fn inspect_mode_handler() -> impl IntoResponse {
 // ============================================================================
 // Receiver Mode - Multi-show frontend with background sync
 // ============================================================================
-
-use serde::Deserialize;
 
 /// State for receiver mode (multi-show with background sync, using PostgreSQL)
 pub struct ReceiverAppState {
@@ -1907,14 +1931,11 @@ async fn receiver_opus_playlist_handler(
         show_name
     ));
 
-    for (seg_id, duration_samples) in segment_list {
-        let duration = duration_samples as f64 / sample_rate as f64;
-        playlist.push_str(&format!("#EXTINF:{:.3},\n", duration));
-        playlist.push_str(&format!(
-            "/api/show/{}/opus-segment/{}.m4s\n",
-            show_name, seg_id
-        ));
-    }
+    playlist.push_str(&opus_playlist_entries(
+        &format!("/api/show/{show_name}/opus-segment"),
+        &segment_list,
+        sample_rate,
+    ));
 
     playlist.push_str("#EXT-X-ENDLIST\n");
 
@@ -1937,6 +1958,7 @@ async fn receiver_opus_playlist_handler(
     params(
         ("show_name" = String, Path, description = "Show name"),
         ("filename" = String, Path, description = "`init.mp4`, or `{segment_id}.m4s`", example = "1.m4s"),
+        OpusSegmentParams,
         ("Range" = Option<String>, Header, nullable = false, description = "A single byte range, as `bytes=start-end`, `bytes=start-` or `bytes=-length`; one that cannot be satisfied is ignored")
     ),
     responses(
@@ -1948,7 +1970,7 @@ async fn receiver_opus_playlist_handler(
             content_type = "audio/mp4",
             headers(("Content-Range" = String, description = "`bytes start-end/total`"))
         ),
-        (status = 400, description = "Invalid segment filename", body = String, content_type = "text/plain"),
+        (status = 400, description = "Invalid segment filename, or missing or invalid `start_sample`", body = String, content_type = "text/plain"),
         (status = 404, description = "Show or segment not found", body = String, content_type = "text/plain"),
         (status = 500, description = "Database error, or unreadable audio", body = String, content_type = "text/plain"),
         (status = 503, description = "Database unavailable", body = String, content_type = "text/plain")
@@ -1957,6 +1979,7 @@ async fn receiver_opus_playlist_handler(
 async fn receiver_opus_segment_handler(
     State(state): State<StdArc<ReceiverAppState>>,
     Path((show_name, filename)): Path<(String, String)>,
+    Query(params): Query<OpusSegmentParams>,
     headers: HeaderMap,
 ) -> impl IntoResponse {
     // Handle init segment first (doesn't need database)
@@ -1988,6 +2011,9 @@ async fn receiver_opus_segment_handler(
     let seg_id: i64 = match filename.strip_suffix(".m4s").and_then(|s| s.parse().ok()) {
         Some(id) => id,
         None => return (StatusCode::BAD_REQUEST, "Invalid segment filename").into_response(),
+    };
+    let Some(start_sample) = params.start_sample else {
+        return (StatusCode::BAD_REQUEST, "Missing start_sample").into_response();
     };
 
     let pool = match open_show_pg_pool(&state, &show_name).await {
@@ -2026,24 +2052,17 @@ async fn receiver_opus_segment_handler(
         }
     };
 
-    let base_media_decode_time = ((seg_id - 1) as u64) * (opus_packets.len() as u64 * 960);
-    let media_segment = match generate_media_segment(
-        seg_id as u32,
-        1,
-        base_media_decode_time,
-        &opus_packets,
-        48000,
-        960,
-    ) {
-        Ok(data) => data,
-        Err(e) => {
-            return (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                format!("Failed to generate media segment: {}", e),
-            )
-                .into_response();
-        }
-    };
+    let media_segment =
+        match generate_media_segment(seg_id as u32, 1, start_sample, &opus_packets, 48000, 960) {
+            Ok(data) => data,
+            Err(e) => {
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    format!("Failed to generate media segment: {}", e),
+                )
+                    .into_response();
+            }
+        };
 
     let total_len = media_segment.len() as u64;
 
@@ -2618,6 +2637,9 @@ mod tests {
         let opus = opus_segment_handler(
             State(state.clone()),
             Path("1.m4s".to_string()),
+            Query(OpusSegmentParams {
+                start_sample: Some(0),
+            }),
             HeaderMap::new(),
         )
         .await
@@ -2720,5 +2742,58 @@ mod tests {
             assert_eq!(body.matches("#EXTINF").count(), 1, "{format}: {body}");
             assert!(body.contains("-segment/5."), "{format}: {body}");
         }
+    }
+
+    #[test]
+    fn opus_playlist_links_start_where_the_previous_segment_ends() {
+        // The second session starts after a short segment and ends with another
+        let segments = [(7, 480_000), (8, 432_960), (9, 480_000), (10, 48_000)];
+        assert_eq!(
+            opus_playlist_entries("/seg", &segments, 48_000),
+            "#EXTINF:10.000,\n/seg/7.m4s?start_sample=0\n\
+             #EXTINF:9.020,\n/seg/8.m4s?start_sample=480000\n\
+             #EXTINF:10.000,\n/seg/9.m4s?start_sample=912960\n\
+             #EXTINF:1.000,\n/seg/10.m4s?start_sample=1392960\n"
+        );
+    }
+
+    #[tokio::test]
+    async fn an_inspect_opus_segment_starts_where_its_link_says() {
+        let (pool, _guard) = crate::db::create_test_connection_in_temporary_file()
+            .await
+            .unwrap();
+        crate::db::init_database_schema(&pool).await.unwrap();
+        crate::db::insert_section(&pool, 1, 1000).await.unwrap();
+        // One Opus packet of 1 byte
+        crate::db::insert_segment_with_id(&pool, 5, 1000, 0, &[1, 0, 7], 1, 960)
+            .await
+            .unwrap();
+        let state = StdArc::new(AppState {
+            db_path: PathBuf::new(),
+            audio_format: "opus".to_string(),
+            pool,
+        });
+
+        let segment = async |start_sample| {
+            opus_segment_handler(
+                State(state.clone()),
+                Path("5.m4s".to_string()),
+                Query(OpusSegmentParams { start_sample }),
+                HeaderMap::new(),
+            )
+            .await
+            .into_response()
+        };
+
+        let response = segment(Some(912_960)).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        // The time follows the box's name, version and flags
+        let tfdt = body.windows(4).position(|name| name == b"tfdt").unwrap();
+        assert_eq!(body[tfdt + 8..tfdt + 16], 912_960u64.to_be_bytes());
+
+        assert_eq!(segment(None).await.status(), StatusCode::BAD_REQUEST);
     }
 }

@@ -1039,6 +1039,7 @@ fn run_connection_loop(
                         && let Ok(len) = encoder.encode(&mono_buffer, &mut encode_output)
                     {
                         total_output_samples += frame_size as u64;
+                        segment_samples += frame_size as u64;
                         segment_buffer.extend_from_slice(&encode_output[..len]);
                     }
                 }
@@ -1048,6 +1049,7 @@ fn run_connection_loop(
                         && let Ok(len) = encoder.encode(&mono_buffer, &mut encode_output)
                     {
                         total_output_samples += frame_size as u64;
+                        segment_samples += frame_size as u64;
                         segment_buffer.extend_from_slice(&(len as u16).to_le_bytes());
                         segment_buffer.extend_from_slice(&encode_output[..len]);
                     }
@@ -1057,6 +1059,7 @@ fn run_connection_loop(
                         segment_buffer.extend_from_slice(&sample.to_le_bytes());
                     }
                     total_output_samples += mono_buffer.len() as u64;
+                    segment_samples += mono_buffer.len() as u64;
                 }
             }
         }
@@ -1475,4 +1478,76 @@ pub fn run_multi_session(
         .map_err(|e| format!("API server thread panicked: {:?}", e))?;
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+    use std::net::TcpListener;
+
+    /// Serve three seconds of silent MP3 to one client, and return its URL
+    fn serve_silent_mp3() -> String {
+        // MPEG-1 layer III, 128 kbps, 48 kHz, mono: 1152 samples in 384 bytes
+        let mut frame = [0u8; 384];
+        frame[..4].copy_from_slice(&[0xff, 0xfb, 0x94, 0xc0]);
+        let body = frame.repeat(125);
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let _ = stream.read(&mut [0u8; 4096]).unwrap();
+            let head = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: audio/mpeg\r\nDate: {}\r\nContent-Length: {}\r\n\r\n",
+                httpdate::fmt_http_date(SystemTime::now()),
+                body.len()
+            );
+            stream.write_all(head.as_bytes()).unwrap();
+            // The recorder hangs up once it has the duration it wants
+            let _ = stream.write_all(&body);
+        });
+        url
+    }
+
+    /// The segments of a short recording, as `(audio_data, duration_samples)`
+    fn record_segments(audio_format: AudioFormat) -> Vec<(Vec<u8>, i64)> {
+        let dir = tempfile::tempdir().unwrap();
+        let db_path = dir.path().join("show.sqlite");
+        run_connection_loop(&serve_silent_mp3(), audio_format, 0, "show", &db_path, 1, 3).unwrap();
+
+        let db = SyncDb::connect_readonly(&db_path).unwrap();
+        db.block_on(async {
+            Ok(
+                sqlx::query_as("SELECT audio_data, duration_samples FROM segments ORDER BY id")
+                    .fetch_all(db.pool())
+                    .await?,
+            )
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn the_last_opus_segment_counts_its_padded_frame() {
+        let segments = record_segments(AudioFormat::Opus);
+        assert!(segments.len() > 1);
+        for (data, duration_samples) in segments {
+            let mut packets = 0;
+            let mut rest = data.as_slice();
+            while let [low, high, tail @ ..] = rest {
+                rest = &tail[u16::from_le_bytes([*low, *high]) as usize..];
+                packets += 1;
+            }
+            assert_eq!(duration_samples, packets * 960);
+        }
+    }
+
+    #[test]
+    fn the_last_wav_segment_counts_its_remaining_samples() {
+        let segments = record_segments(AudioFormat::Wav);
+        assert!(segments.len() > 1);
+        for (data, duration_samples) in segments {
+            assert_eq!(duration_samples, data.len() as i64 / 2);
+        }
+    }
 }

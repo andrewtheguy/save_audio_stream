@@ -393,7 +393,7 @@ CREATE TABLE metadata (
     value TEXT NOT NULL
 );
 -- Keys: version (schema version, currently "4"),
---       unique_id, name, audio_format, split_interval, bitrate, sample_rate,
+--       unique_id, name, audio_format, bitrate, sample_rate,
 --       is_recipient (for sync databases)
 
 -- Recording sections (sessions)
@@ -567,7 +567,7 @@ These endpoints are available for browsing and playing back recorded audio. The 
 | Audio Format | Inspect Mode | Receiver Mode | Description |
 |--------------|--------------|---------------|-------------|
 | Opus playlist | `GET /api/opus-playlist.m3u8?start_id=N&end_id=N` | `GET /api/show/{show}/opus-playlist.m3u8?...` | HLS playlist for Opus |
-| Opus segment | `GET /api/opus-segment/{id}.m4s` | `GET /api/show/{show}/opus-segment/{id}.m4s` | fMP4 audio segment |
+| Opus segment | `GET /api/opus-segment/{id}.m4s?start_sample=N` | `GET /api/show/{show}/opus-segment/{id}.m4s?start_sample=N` | fMP4 audio segment, starting at sample N (48 kHz) of its playlist |
 | AAC playlist | `GET /api/playlist.m3u8?start_id=N&end_id=N` | `GET /api/show/{show}/playlist.m3u8?...` | HLS playlist for AAC |
 | AAC segment | `GET /api/aac-segment/{id}.aac` | `GET /api/show/{show}/aac-segment/{id}.aac` | AAC audio segment |
 
