@@ -2139,6 +2139,33 @@ async fn test_receiver_playlist_of_missing_segments() {
     drop_test_database(&postgres_url, &password, show_name).await;
 }
 
+/// Where each segment of a show's playlist from `start_id` starts and ends, in
+/// samples, as its fMP4 fragment says
+async fn opus_playlist_spans(show_url: &str, start_id: i64) -> Vec<(u64, u64)> {
+    let playlist = reqwest::get(format!("{show_url}/opus-playlist.m3u8?start_id={start_id}"))
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    let server = show_url.split("/api/").next().unwrap();
+    let mut spans = Vec::new();
+    for link in playlist.lines().filter(|line| line.starts_with('/')) {
+        let response = reqwest::get(format!("{server}{link}")).await.unwrap();
+        assert_eq!(response.status(), 200, "{link}");
+        let body = response.bytes().await.unwrap();
+        // What follows the box's name, version and flags
+        let content = |name: &[u8]| {
+            let at = body.windows(4).position(|window| window == name).unwrap();
+            &body[at + 8..]
+        };
+        let start = u64::from_be_bytes(content(b"tfdt")[..8].try_into().unwrap());
+        let packets = u32::from_be_bytes(content(b"trun")[..4].try_into().unwrap());
+        spans.push((start, start + u64::from(packets) * 960));
+    }
+    spans
+}
+
 #[tokio::test]
 #[ignore] // Requires PostgreSQL: TEST_POSTGRES_URL and TEST_POSTGRES_PASSWORD
 async fn test_receiver_opus_segments_follow_each_other() {
@@ -2161,31 +2188,84 @@ async fn test_receiver_opus_segments_follow_each_other() {
     }
 
     // From the second one, so the times are the playlist's and not the show's
-    let playlist = reqwest::get(format!("{show_url}/opus-playlist.m3u8?start_id=6"))
-        .await
-        .unwrap()
-        .text()
-        .await
-        .unwrap();
-    let server = show_url.split("/api/").next().unwrap();
-    let mut starts = Vec::new();
-    for link in playlist.lines().filter(|line| line.starts_with('/')) {
-        let response = reqwest::get(format!("{server}{link}")).await.unwrap();
-        assert_eq!(response.status(), 200, "{link}");
-        let body = response.bytes().await.unwrap();
-        // The time follows the box's name, version and flags
-        let tfdt = body.windows(4).position(|name| name == b"tfdt").unwrap();
-        starts.push(u64::from_be_bytes(
-            body[tfdt + 8..tfdt + 16].try_into().unwrap(),
-        ));
-    }
-    assert_eq!(starts, [0, 960, 4 * 960], "{playlist}");
+    let spans = opus_playlist_spans(&show_url, 6).await;
+    assert_eq!(spans, [(0, 960), (960, 4 * 960), (4 * 960, 6 * 960)]);
 
     for query in ["", "?start_sample=-1"] {
         let response = reqwest::get(format!("{show_url}/opus-segment/5.m4s{query}"))
             .await
             .unwrap();
         assert_eq!(response.status(), 400, "{query}");
+    }
+
+    pool.close().await;
+    drop_test_database(&postgres_url, &password, show_name).await;
+}
+
+/// Before 0.5.3 the recorder left the padded last frame of a session out of its
+/// last segment's duration, even when the segment had nothing else.
+#[tokio::test]
+#[ignore] // Requires PostgreSQL: TEST_POSTGRES_URL and TEST_POSTGRES_PASSWORD
+async fn test_receiver_segments_stored_without_their_last_frame() {
+    let (postgres_url, password) = get_test_postgres_config()
+        .expect("TEST_POSTGRES_URL and TEST_POSTGRES_PASSWORD must be set");
+    let show_name = "test_receiver_undercounted";
+    let (show_url, pool) =
+        start_receiver_with_empty_show(&postgres_url, &password, show_name).await;
+    let fix = include_str!("../scripts/fix-opus-segment-durations.sql");
+
+    // Nothing says yet that the show is Opus
+    assert!(sqlx::raw_sql(fix).execute(&pool).await.is_err());
+    db_postgres::insert_metadata_pg(&pool, "audio_format", "opus")
+        .await
+        .unwrap();
+
+    // (id, session, packets, packets counted in duration_samples)
+    let segments = [
+        (1, 1, 3, 3),
+        (2, 1, 2, 1),
+        (3, 2, 3, 3),
+        (4, 2, 1, 0),
+        (5, 3, 3, 3),
+        (6, 3, 2, 2),
+    ];
+    for session in 1..=3 {
+        db_postgres::insert_section_pg(&pool, session, session * 1000)
+            .await
+            .unwrap();
+    }
+    for (id, session, packets, counted) in segments {
+        // Packets long enough to use both bytes of their length
+        let audio = [&[44u8, 1][..], &[7u8; 300][..]].concat().repeat(packets);
+        db_postgres::insert_segment_with_id_pg(
+            &pool,
+            id,
+            session * 1000,
+            1,
+            &audio,
+            session,
+            counted * 960,
+        )
+        .await
+        .unwrap();
+    }
+
+    // As stored, every segment is served, with the next session one frame early
+    let frames = |spans: Vec<(u64, u64)>| -> Vec<(u64, u64)> {
+        spans.iter().map(|(a, b)| (a / 960, b / 960)).collect()
+    };
+    assert_eq!(
+        frames(opus_playlist_spans(&show_url, 1).await),
+        [(0, 3), (3, 5), (4, 7), (7, 8), (7, 10), (10, 12)]
+    );
+
+    // The script leaves no overlap, and running it again changes nothing
+    for _ in 0..2 {
+        sqlx::raw_sql(fix).execute(&pool).await.unwrap();
+        assert_eq!(
+            frames(opus_playlist_spans(&show_url, 1).await),
+            [(0, 3), (3, 5), (5, 8), (8, 9), (9, 12), (12, 14)]
+        );
     }
 
     pool.close().await;
