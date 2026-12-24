@@ -2141,6 +2141,59 @@ async fn test_receiver_playlist_of_missing_segments() {
 
 #[tokio::test]
 #[ignore] // Requires PostgreSQL: TEST_POSTGRES_URL and TEST_POSTGRES_PASSWORD
+async fn test_receiver_opus_segments_follow_each_other() {
+    let (postgres_url, password) = get_test_postgres_config()
+        .expect("TEST_POSTGRES_URL and TEST_POSTGRES_PASSWORD must be set");
+    let show_name = "test_receiver_segment_starts";
+    let (show_url, pool) =
+        start_receiver_with_empty_show(&postgres_url, &password, show_name).await;
+
+    // A short segment between longer ones, and a short one at the end
+    db_postgres::insert_section_pg(&pool, 1, 1000)
+        .await
+        .unwrap();
+    for (id, packets) in [(5, 3), (6, 1), (7, 3), (8, 2)] {
+        let audio = [1u8, 0, 7].repeat(packets);
+        let duration_samples = packets as i64 * 960;
+        db_postgres::insert_segment_with_id_pg(&pool, id, 1000, 1, &audio, 1, duration_samples)
+            .await
+            .unwrap();
+    }
+
+    // From the second one, so the times are the playlist's and not the show's
+    let playlist = reqwest::get(format!("{show_url}/opus-playlist.m3u8?start_id=6"))
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    let server = show_url.split("/api/").next().unwrap();
+    let mut starts = Vec::new();
+    for link in playlist.lines().filter(|line| line.starts_with('/')) {
+        let response = reqwest::get(format!("{server}{link}")).await.unwrap();
+        assert_eq!(response.status(), 200, "{link}");
+        let body = response.bytes().await.unwrap();
+        // The time follows the box's name, version and flags
+        let tfdt = body.windows(4).position(|name| name == b"tfdt").unwrap();
+        starts.push(u64::from_be_bytes(
+            body[tfdt + 8..tfdt + 16].try_into().unwrap(),
+        ));
+    }
+    assert_eq!(starts, [0, 960, 4 * 960], "{playlist}");
+
+    for query in ["", "?start_sample=-1"] {
+        let response = reqwest::get(format!("{show_url}/opus-segment/5.m4s{query}"))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), 400, "{query}");
+    }
+
+    pool.close().await;
+    drop_test_database(&postgres_url, &password, show_name).await;
+}
+
+#[tokio::test]
+#[ignore] // Requires PostgreSQL: TEST_POSTGRES_URL and TEST_POSTGRES_PASSWORD
 async fn test_receiver_audio_byte_ranges() {
     let (postgres_url, password) = get_test_postgres_config()
         .expect("TEST_POSTGRES_URL and TEST_POSTGRES_PASSWORD must be set");
@@ -2159,7 +2212,7 @@ async fn test_receiver_audio_byte_ranges() {
         .unwrap();
 
     let client = reqwest::Client::new();
-    for path in ["opus-segment/1.m4s", "aac-segment/1.aac"] {
+    for path in ["opus-segment/1.m4s?start_sample=0", "aac-segment/1.aac"] {
         let url = format!("{show_url}/{path}");
         let whole = reqwest::get(&url).await.unwrap().bytes().await.unwrap();
 
@@ -2212,7 +2265,11 @@ async fn test_receiver_error_statuses() {
     let show_name = "test_receiver_statuses";
     let (show_url, pool) =
         start_receiver_with_empty_show(&postgres_url, &password, show_name).await;
-    let paths = ["opus-segment/1.m4s", "aac-segment/1.aac", "segments/range"];
+    let paths = [
+        "opus-segment/1.m4s?start_sample=0",
+        "aac-segment/1.aac",
+        "segments/range",
+    ];
     let statuses = async |show_url: &str| -> Vec<(&str, u16)> {
         let mut statuses = Vec::new();
         for path in paths {

@@ -188,6 +188,10 @@ async fn query_parameters_are_documented_as_the_handlers_read_them() {
         query("/api/show/{show_name}/session/{section_id}/estimate_segment"),
         named(&[("timestamp_ms", true)])
     );
+    assert_eq!(
+        query("/api/show/{show_name}/opus-segment/{filename}"),
+        named(&[("start_sample", false)])
+    );
     for playlist in ["opus-playlist.m3u8", "playlist.m3u8"] {
         assert_eq!(
             query(&format!("/api/show/{{show_name}}/{playlist}")),
@@ -283,7 +287,7 @@ async fn an_unusable_database_is_not_a_missing_show() {
             .replace("{show_name}", "any")
             .replace("{section_id}", "1")
             .replace("{filename}", filename);
-        let response = reqwest::get(format!("{base}{url}?timestamp_ms=1"))
+        let response = reqwest::get(format!("{base}{url}?timestamp_ms=1&start_sample=0"))
             .await
             .unwrap();
         assert_eq!(response.status(), 503, "{path}");
