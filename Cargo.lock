@@ -2147,7 +2147,7 @@ dependencies = [
 
 [[package]]
 name = "save_audio_stream"
-version = "0.5.2"
+version = "0.5.3"
 dependencies = [
  "anyhow",
  "axum",
