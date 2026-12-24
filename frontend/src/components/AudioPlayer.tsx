@@ -322,13 +322,21 @@ export function AudioPlayer({
       hls.loadSource(streamUrl);
       hls.attachMedia(audioRef.current);
 
-      hls.on(Hls.Events.ERROR, (_event: unknown, data: { fatal: boolean; type: string }) => {
+      hls.on(Hls.Events.ERROR, (_event, data) => {
         console.error("HLS error:", data);
         if (data.fatal) {
           const maxRetries = 5;
 
-          // Retry for network errors or media errors (both can be temporary)
           if (
+            data.details === Hls.ErrorDetails.MANIFEST_LOAD_ERROR &&
+            data.response?.code === 404
+          ) {
+            // None of the session's segments exist, for example after retention deleted them
+            setError("This recording is no longer available");
+            setIsLoading(false);
+            setIsPlaying(false);
+          } else if (
+            // Retry for network errors or media errors (both can be temporary)
             data.type === Hls.ErrorTypes.NETWORK_ERROR ||
             data.type === Hls.ErrorTypes.MEDIA_ERROR
           ) {
