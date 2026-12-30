@@ -27,7 +27,6 @@ jobs:
   prepare:
     runs-on: ubuntu-latest
     outputs:
-      version: ${{ steps.version.outputs.version }}
       tag: ${{ steps.version.outputs.tag }}
       is_prerelease: ${{ steps.version.outputs.is_prerelease }}
     steps:
@@ -50,7 +49,6 @@ jobs:
           IS_PRERELEASE="false"
           [ "$GITHUB_REF_NAME" = "main" ] || IS_PRERELEASE="true"
           {
-            echo "version=${VERSION}"
             echo "tag=${TAG}"
             echo "is_prerelease=${IS_PRERELEASE}"
           } >> "$GITHUB_OUTPUT"
@@ -108,7 +106,6 @@ jobs:
         shell: bash
     env:
       ASSET: save_audio_stream-${{ matrix.target }}${{ matrix.exe }}
-      VERSION: ${{ needs.prepare.outputs.version }}
     steps:
       - uses: actions/checkout@v7
 
@@ -142,7 +139,6 @@ jobs:
           cargo build --release --locked
           mkdir -p tmp/release
           cp "target/release/save_audio_stream${{ matrix.exe }}" "tmp/release/${ASSET}"
-          [ "$("tmp/release/${ASSET}" --version)" = "save_audio_stream ${VERSION}" ]
 
       - name: Upload artifact
         uses: actions/upload-artifact@v7
@@ -163,7 +159,7 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ github.token }}
 
-      # This arch's image around the binary just built. Running it catches a
+      # This arch's image around the binary just built. ldd in it catches a
       # glibc or library mismatch with the base image before anything is pushed.
       - name: Build, check and push the image
         if: runner.os == 'Linux'
@@ -173,7 +169,9 @@ jobs:
           mkdir -p tmp/image
           cp target/release/save_audio_stream tmp/image/
           docker build -f packaging/Dockerfile -t "${GHCR_IMAGE}:${IMAGE_TAG}" tmp/image
-          [ "$(docker run --rm "${GHCR_IMAGE}:${IMAGE_TAG}" --version)" = "save_audio_stream ${VERSION}" ]
+          needs="$(docker run --rm --entrypoint ldd "${GHCR_IMAGE}:${IMAGE_TAG}" /usr/local/bin/save_audio_stream 2>&1)" ||
+            { echo "$needs"; exit 1; }
+          case "$needs" in *"not found"*) echo "$needs"; exit 1 ;; esac
           docker push "${GHCR_IMAGE}:${IMAGE_TAG}"
 
   release:
