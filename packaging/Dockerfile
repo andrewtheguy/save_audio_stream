@@ -5,7 +5,7 @@
 #
 # The base's glibc has to be at least what the binary needs: the release binaries,
 # built on the ubuntu-26.04 runners, need 2.38, and trixie has 2.41. The release
-# workflow runs each image once before pushing it, which catches a mismatch.
+# workflow runs ldd in each image before pushing it, which catches a mismatch.
 FROM debian:trixie-slim
 
 LABEL org.opencontainers.image.source=https://github.com/andrewtheguy/save_audio_stream

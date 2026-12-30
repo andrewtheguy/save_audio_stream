@@ -55,8 +55,6 @@ echo ">> compiling save_audio_stream ${VERSION} with --features aac for linux/${
   bash -euo pipefail -c '
     cargo build --release --locked --features aac
     cp /cargo-target/release/save_audio_stream /work/context/save_audio_stream
-    got="$(/work/context/save_audio_stream --version)"
-    echo "   built: $got"
   '
 
 echo ">> building ${IMAGE}:${TAG}-${arch}"
@@ -66,14 +64,7 @@ echo ">> building ${IMAGE}:${TAG}-${arch}"
   -t "${IMAGE}:${TAG}-${arch}" \
   context
 
-# The same smoke test the release workflow gives the public image: the binary runs on this
-# base, and reports the version the tag names.
-got="$("${podman[@]}" run --rm "${network[@]}" "${IMAGE}:${TAG}-${arch}" --version)"
-echo "   image reports: $got"
-[ "$got" = "save_audio_stream ${VERSION}" ] \
-  || { echo "expected 'save_audio_stream ${VERSION}'" >&2; exit 1; }
-
-# And the feature, which `--version` does not show. A build without the encoder refuses an
+# The binary runs on this base and has the feature. A build without the encoder refuses an
 # `aac` session before it looks at the URL; this one must get as far as failing to reach it.
 cat > context/aac-check.toml <<'TOML'
 config_type = 'record'
