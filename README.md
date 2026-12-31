@@ -713,8 +713,8 @@ already exists. Bump the version yourself before running it.
    Its one input, `mac_runner`, picks the machine for the macOS build; use `macos-latest` when
    the self-hosted one is down or the run is from another branch.
 
-The frontend is built once and embedded in every binary. Once all the builds have succeeded, the
-release and its `v{version}` tag are created with:
+The run starts by creating a draft release. The frontend is built once and embedded in every binary.
+Once all the builds have succeeded, the draft is published, which creates its `v{version}` tag, with:
 
 | artifact | built on |
 |----------|----------|
@@ -725,6 +725,8 @@ release and its `v{version}` tag are created with:
 
 The multi-arch image on GHCR wraps the same Linux binaries (`packaging/Dockerfile`). Runs from a
 branch other than `main` are marked as prereleases and are not tagged `latest`.
+
+A run that fails before publishing leaves its draft behind, with no tag. The next run of the same version replaces it.
 
 **Prerequisites:** `gh` CLI must be installed and authenticated (`gh auth login`).
 
