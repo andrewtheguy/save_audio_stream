@@ -10,7 +10,8 @@ Strict no backward compatibility or migration path for any update, SQLite includ
 
 ## Validation commands
 
-Run these before reporting a task complete. All must exit clean.
+Before reporting a task complete, run the set for each side the change touches: backend, frontend, or both. All of it
+must exit clean. A change to neither, such as docs or GitHub workflows, runs none of these.
 
 ### Backend (run from repo root)
 
